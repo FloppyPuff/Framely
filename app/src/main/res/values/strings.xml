@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">帧律</string>
+    <string name="tile_label">帧律</string>
+    <string name="accessibility_label">帧律 · 自动切换应用刷新率</string>
+    <string name="accessibility_desc">切换应用时，自动为当前打开的应用设置 60/90/120/144Hz 刷新率；回到桌面后恢复原来的设置。不会读取屏幕上的文字，也不需要联网。</string>
+</resources>

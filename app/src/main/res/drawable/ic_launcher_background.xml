@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 浅色纸感微紫渐变底面 -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="16"
+                android:startY="8"
+                android:endX="92"
+                android:endY="104">
+                <item android:offset="0.0" android:color="#FDFCFE" />
+                <item android:offset="0.58" android:color="#F6F4FC" />
+                <item android:offset="1.0" android:color="#ECE8F7" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 柔和中心瓷面柔光，提升浅色桌面上的质感层次 -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="36"
+                android:gradientRadius="62">
+                <item android:offset="0.0" android:color="#B3FFFFFF" />
+                <item android:offset="1.0" android:color="#00FFFFFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

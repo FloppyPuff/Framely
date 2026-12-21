@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 1. 日常主弧 -->
+    <path
+        android:pathData="M36.39,69.93 A21.5,21.5 0 0,1 63.42,38.28"
+        android:strokeWidth="5.8"
+        android:strokeLineCap="round"
+        android:strokeColor="#000000"
+        android:fillColor="#00000000" />
+
+    <!-- 2. 极速段弧 -->
+    <path
+        android:pathData="M70.47,43.78 A21.5,21.5 0 0,1 71.61,69.93"
+        android:strokeWidth="5.8"
+        android:strokeLineCap="round"
+        android:strokeColor="#000000"
+        android:strokeAlpha="0.65"
+        android:fillColor="#00000000" />
+
+    <!-- 3. 精密锥形指针 -->
+    <path
+        android:pathData="M55.57,54.38 L66.75,49.63 A1.05,1.05 0 0,1 67.74,51.49 L57.55,58.09 Z"
+        android:fillColor="#000000" />
+
+    <!-- 4. 镂空轴心环 -->
+    <path
+        android:pathData="M54.0,53.0 A4.6,4.6 0 1,0 54.0,62.2 A4.6,4.6 0 1,0 54.0,53.0 Z M54.0,55.75 A1.85,1.85 0 1,1 54.0,59.45 A1.85,1.85 0 1,1 54.0,55.75 Z"
+        android:fillColor="#000000"
+        android:fillType="evenOdd" />
+
+    <!-- 5. 底部律动胶囊 -->
+    <path
+        android:pathData="M50.1,68.13 H57.9 A1.8,1.8 0 0,1 57.9,71.73 H50.1 A1.8,1.8 0 0,1 50.1,68.13 Z"
+        android:fillColor="#000000"
+        android:fillAlpha="0.45" />
+</vector>

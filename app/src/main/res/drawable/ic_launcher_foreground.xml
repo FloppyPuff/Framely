@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 1. 雾紫日常主弧 (R=21.5, stroke=5.8, 左右留白更舒展) -->
+    <path
+        android:pathData="M36.39,69.93 A21.5,21.5 0 0,1 63.42,38.28"
+        android:strokeWidth="5.8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="32"
+                android:startY="71"
+                android:endX="65"
+                android:endY="36">
+                <item android:offset="0.0" android:color="#8B7DF7" />
+                <item android:offset="1.0" android:color="#5D4BE6" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 2. 暖橙极速 144Hz 段弧 -->
+    <path
+        android:pathData="M70.47,43.78 A21.5,21.5 0 0,1 71.61,69.93"
+        android:strokeWidth="5.8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="69"
+                android:startY="41"
+                android:endX="75"
+                android:endY="72">
+                <item android:offset="0.0" android:color="#F59328" />
+                <item android:offset="1.0" android:color="#DF6A06" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 3. 精密锥形指针 -->
+    <path
+        android:pathData="M55.57,54.38 L66.75,49.63 A1.05,1.05 0 0,1 67.74,51.49 L57.55,58.09 Z"
+        android:fillColor="#1D1C24" />
+
+    <!-- 4. 镂空轴心环 -->
+    <path
+        android:pathData="M54.0,53.0 A4.6,4.6 0 1,0 54.0,62.2 A4.6,4.6 0 1,0 54.0,53.0 Z M54.0,55.75 A1.85,1.85 0 1,1 54.0,59.45 A1.85,1.85 0 1,1 54.0,55.75 Z"
+        android:fillColor="#1D1C24"
+        android:fillType="evenOdd" />
+
+    <!-- 5. 底部律动胶囊（中轴与左右弧端完全齐平） -->
+    <path
+        android:pathData="M50.1,68.13 H57.9 A1.8,1.8 0 0,1 57.9,71.73 H50.1 A1.8,1.8 0 0,1 50.1,68.13 Z"
+        android:fillColor="#CBC4E6" />
+</vector>
