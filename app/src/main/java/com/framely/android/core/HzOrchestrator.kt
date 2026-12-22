@@ -6,27 +6,32 @@ import android.os.Binder
 import android.os.IBinder
 import android.os.PowerManager
 import android.service.quicksettings.TileService
-import android.util.Log
 import com.framely.android.service.HzKeepAliveService
 import com.framely.android.service.HzTileService
 
 /**
  * High-availability refresh-rate coordinator for OPPO Find X10 (PMW110).
  *
- * HA strategy:
- * - For 140 / 150 token-based locks, also arms the tokenless 70-level (`tx 21`) safety net
- *   so an unexpected OOM kill cannot drop 144Hz/120Hz before START_STICKY respawns the service.
+ * Persistence strategy:
+ * - On ColorOS 17 (`OplusRefreshRatePolicyImpl`), passing `token = null` to tx 16 (140-level)
+ *   and tx 31 (150-level) registers the votes without attaching an IBinder DeathRecipient, so
+ *   70 + 140 + 150 locks persist in `system_server` with zero background service and zero notification.
+ * - Before writing a tokenless lock, we release with a non-null `processToken` so any previously
+ *   attached server-side DeathRecipient is cleanly unlinked (`unlinkDeath()`).
+ * - If a future ROM rejects `token = null`, we automatically fall back to token-bound mode and
+ *   keep `HzKeepAliveService` alive; otherwise `HzKeepAliveService` only runs when the user
+ *   explicitly enables the persistent quick-toggle notification.
  * - Intentional release (`AUTO`) or Power Save pause cleanly clears all channels (21/13/16/31).
- * - Power Save pause is coordinated here (not only inside the service) so every strategy
- *   (including FRIENDLY_70) honors it and can resume even when the service is not alive.
  */
 object HzOrchestrator {
-    private const val TAG = "FindX10HzOrch"
-
     private val processToken: IBinder = Binder()
 
     @Volatile
     private var activeTokenHolder: IBinder? = null
+
+    /** 当前生效锁定是否被迫回退到令牌保活模式（正常 PMW110 无令牌持久模式下为 false）。 */
+    @Volatile
+    private var appliedTokenBound: Boolean = false
 
     /** 省电暂停标记持久化于 HzPrefsStore，跨进程可见且驱动 Compose 状态刷新。 */
     val pausedByPowerSave: Boolean
@@ -34,6 +39,14 @@ object HzOrchestrator {
 
     private var probeActive = false
     private var probeSavedPaused = false
+
+    /** 最近一次成功下发记录：避免服务启动或回到前台时重复释放/重发。 */
+    private var appliedToken: IBinder? = null
+    private var appliedRate: RateTier? = null
+    private var appliedStrategy: LockStrategy? = null
+
+    /** 是否因令牌保活回退而强制需要前台服务。 */
+    fun requiresKeepAliveService(): Boolean = appliedTokenBound
 
     private fun isPowerSaveMode(appCtx: Context): Boolean =
         appCtx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
@@ -66,22 +79,25 @@ object HzOrchestrator {
             releaseAll(appCtx)
             HzKeepAliveService.stop(appCtx)
             val res = OplusScreenModeBridge.CallResult(true, "releaseAll", 0, "已恢复自动")
+            AppLog.i("Orch", "全局切换 → 自动（释放全部锁定）")
             HzPrefsStore.updateActionStatus(res.detail, true)
             requestTileRefresh(appCtx)
             return res
         }
 
-        // 省电暂停策略对所有锁定方式（含温和 FRIENDLY_70）统一生效
+        // 省电暂停策略对所有锁定模式统一生效
         if (isPowerSavePausePolicyActive(appCtx)) {
             setPausedFlag(true)
             releaseAll(appCtx)
             val res = OplusScreenModeBridge.CallResult(true, "powerSavePause", 0, "省电模式已暂停")
+            AppLog.i("Orch", "全局切换 → ${rate.label}/${strategy.title}，省电暂停中，等待退出省电后恢复")
             HzPrefsStore.updateActionStatus(res.detail, true)
             requestTileRefresh(appCtx)
             return res
         }
 
         setPausedFlag(false)
+        AppLog.i("Orch", "全局切换 → ${rate.label}/${strategy.title} (persist=$persist)")
         val result = applyEffectiveLock(appCtx, rate, strategy)
         val statusText = if (result.ok) "${rate.label} · ${strategy.title}" else "锁定失败：${result.detail}"
         HzPrefsStore.updateActionStatus(statusText, result.ok)
@@ -106,6 +122,10 @@ object HzOrchestrator {
             if (changed) {
                 HzPrefsStore.updateForegroundOverride(packageName, overrideRate)
                 state = HzPrefsStore.state.value
+                AppLog.i(
+                    "Orch",
+                    "省电暂停中记录前台覆盖: ${packageName ?: "无"} → ${overrideRate?.label ?: "跟随全局"}",
+                )
             }
             if (state.effectiveTargetRate == RateTier.AUTO) {
                 // 目标为“自动”：无锁可暂停，确保释放即可
@@ -133,10 +153,17 @@ object HzOrchestrator {
         if (overrideRate == null) {
             val hadOverride = state.activeForegroundOverridePkg != null || state.activeForegroundOverrideRate != null
             if (!hadOverride) {
-                if (wasPaused) reapplyPersistedTargetLocked(appCtx)
+                if (wasPaused) {
+                    AppLog.i("Orch", "省电暂停解除，恢复持久化目标")
+                    reapplyPersistedTargetLocked(appCtx)
+                }
                 return
             }
             HzPrefsStore.updateForegroundOverride(null, null)
+            AppLog.i(
+                "Orch",
+                "离开应用规则: 清除前台覆盖，恢复${if (wasPaused) "持久化目标" else "全局 ${state.globalRate.label}"}",
+            )
             if (wasPaused) {
                 reapplyPersistedTargetLocked(appCtx)
             } else {
@@ -153,12 +180,19 @@ object HzOrchestrator {
         }
 
         HzPrefsStore.updateForegroundOverride(packageName, overrideRate)
+        AppLog.i(
+            "Orch",
+            "前台覆盖: ${packageName ?: "未知"} → ${overrideRate.label}" + if (wasPaused) "（解除省电暂停）" else "",
+        )
         if (overrideRate == RateTier.AUTO) {
             releaseAll(appCtx)
         } else {
             applyEffectiveLock(appCtx, overrideRate, state.strategy)
             if (packageName != null) {
-                OplusScreenModeBridge.requestPerAppRate(packageName, overrideRate.rateId)
+                val pinRes = OplusScreenModeBridge.requestPerAppRate(packageName, overrideRate.rateId)
+                if (!pinRes.ok) {
+                    AppLog.w("Orch", "按应用 pin 下发失败 $packageName: ${pinRes.detail}")
+                }
             }
         }
         requestTileRefresh(appCtx)
@@ -170,84 +204,140 @@ object HzOrchestrator {
         rate: RateTier,
         strategy: LockStrategy,
         explicitToken: IBinder? = null,
+        manageService: Boolean = explicitToken == null,
     ): OplusScreenModeBridge.CallResult {
         val appCtx = context.applicationContext
-        val token = explicitToken ?: activeTokenHolder ?: processToken
+        // 忽略已随服务销毁而失效的 service token
+        var holder = activeTokenHolder
+        if (holder != null && holder !== processToken && !HzKeepAliveService.isAlive) {
+            holder = null
+            activeTokenHolder = null
+        }
+        val fallbackToken = explicitToken ?: holder ?: processToken
 
-        val primary = activeTokenHolder ?: processToken
-        OplusScreenModeBridge.releaseAllGlobal(primary)
-        if (explicitToken != null && explicitToken !== primary) {
+        // 先用非空 processToken 释放全部通道：既清空旧投票，又强制触发服务端 DeathRecipient.unlinkDeath()
+        OplusScreenModeBridge.releaseAllGlobal(processToken)
+        if (holder != null && holder !== processToken) {
+            OplusScreenModeBridge.releaseAllGlobal(holder)
+        }
+        if (explicitToken != null && explicitToken !== processToken && explicitToken !== holder) {
             OplusScreenModeBridge.releaseAllGlobal(explicitToken)
         }
 
+        var tokenBound = false
+        var channelInfo = ""
         val result = when (strategy) {
-            LockStrategy.FRIENDLY_70 -> {
-                activeTokenHolder = null
-                HzKeepAliveService.stop(appCtx)
-                val memcRes = OplusScreenModeBridge.requestFriendly70(open = true, rateId = rate.rateId)
-                if (memcRes.ok) {
-                    memcRes
-                } else {
-                    val fallback = OplusScreenModeBridge.requestFriendlyToken70(
-                        open = true,
-                        rateId = rate.rateId,
-                        token = token,
-                    )
-                    if (fallback.ok) activeTokenHolder = token
-                    if (fallback.ok) {
-                        fallback
-                    } else {
-                        fallback.copy(detail = "${memcRes.detail}；备用通道失败：${fallback.detail}")
-                    }
-                }
-            }
-
             LockStrategy.STRONG_140 -> {
-                activeTokenHolder = token
-                // Tokenless 70-level safety net underneath 140-level lock for zero-gap OOM survival.
-                OplusScreenModeBridge.requestFriendly70(open = true, rateId = rate.rateId)
-                val r = OplusScreenModeBridge.requestStrong140(enter = true, rateId = rate.rateId, token = token)
-                if (explicitToken == null) {
-                    HzKeepAliveService.startOrUpdate(appCtx, rate, strategy)
+                val safetyRes = OplusScreenModeBridge.requestFriendly70(open = true, rateId = rate.rateId)
+                var r = OplusScreenModeBridge.requestStrong140(enter = true, rateId = rate.rateId, token = null)
+                if (!r.ok) {
+                    // 兜底：若未来系统拒绝 null token，回退到令牌保活模式
+                    r = OplusScreenModeBridge.requestStrong140(enter = true, rateId = rate.rateId, token = fallbackToken)
+                    if (r.ok) {
+                        tokenBound = true
+                        activeTokenHolder = fallbackToken
+                    } else {
+                        activeTokenHolder = null
+                    }
+                } else {
+                    activeTokenHolder = null
                 }
+                channelInfo = "70级=${resultLabel(safetyRes)}, 140级=${resultLabel(r)}, 模式=${if (tokenBound) "令牌保活" else "无令牌持久"}"
                 r
             }
 
             LockStrategy.ULTRA_150 -> {
-                activeTokenHolder = token
-                // Tokenless 70-level safety net + 140-level fixed Hz + 150-level ADFR suppression.
-                OplusScreenModeBridge.requestFriendly70(open = true, rateId = rate.rateId)
-                val psRes = OplusScreenModeBridge.requestStrong140(enter = true, rateId = rate.rateId, token = token)
-                val nearRes = if (rate.hz >= 90) {
-                    OplusScreenModeBridge.requestUltra150(enter = true, rateId = rate.rateId, token = token)
+                val safetyRes = OplusScreenModeBridge.requestFriendly70(open = true, rateId = rate.rateId)
+                var psRes = OplusScreenModeBridge.requestStrong140(enter = true, rateId = rate.rateId, token = null)
+                var nearRes = if (rate.hz >= 90) {
+                    OplusScreenModeBridge.requestUltra150(enter = true, rateId = rate.rateId, token = null)
                 } else {
                     null
                 }
-                if (explicitToken == null) {
-                    HzKeepAliveService.startOrUpdate(appCtx, rate, strategy)
+                if (!psRes.ok) {
+                    // 兜底：若未来系统拒绝 null token，回退到令牌保活模式
+                    psRes = OplusScreenModeBridge.requestStrong140(enter = true, rateId = rate.rateId, token = fallbackToken)
+                    nearRes = if (rate.hz >= 90) {
+                        OplusScreenModeBridge.requestUltra150(enter = true, rateId = rate.rateId, token = fallbackToken)
+                    } else {
+                        null
+                    }
+                    if (psRes.ok) {
+                        tokenBound = true
+                        activeTokenHolder = fallbackToken
+                    } else {
+                        activeTokenHolder = null
+                    }
+                } else {
+                    activeTokenHolder = null
+                }
+                channelInfo = buildString {
+                    append("70级=${resultLabel(safetyRes)}, 140级=${resultLabel(psRes)}")
+                    if (nearRes != null) append(", 150级=${resultLabel(nearRes)}")
+                    append(", 模式=${if (tokenBound) "令牌保活" else "无令牌持久"}")
                 }
                 if (psRes.ok) psRes else (nearRes ?: psRes)
             }
         }
-        Log.i(TAG, "applyEffectiveLock rate=${rate.label} strategy=${strategy.code} ok=${result.ok}")
+
+        if (result.ok) {
+            appliedTokenBound = tokenBound
+            appliedToken = if (tokenBound) activeTokenHolder else null
+            appliedRate = rate
+            appliedStrategy = strategy
+        } else {
+            appliedTokenBound = false
+            appliedToken = null
+            appliedRate = null
+            appliedStrategy = null
+        }
+
+        if (manageService) {
+            val needService = result.ok && (tokenBound || HzPrefsStore.state.value.showNotification)
+            if (needService) {
+                HzKeepAliveService.startOrUpdate(appCtx, rate, strategy)
+            } else {
+                HzKeepAliveService.stop(appCtx)
+            }
+        }
+
+        AppLog.i(
+            "Orch",
+            "锁定下发 ${rate.label}/${strategy.title}(${strategy.code}) → ${if (result.ok) "成功" else "失败"}：${result.detail}" +
+                if (channelInfo.isNotEmpty()) "；通道: $channelInfo" else "",
+        )
         return result
     }
+
+    private fun resultLabel(result: OplusScreenModeBridge.CallResult): String =
+        if (result.ok) "成功" else "失败(${result.detail})"
 
     @Synchronized
     fun attachServiceToken(context: Context, serviceToken: IBinder, rate: RateTier, strategy: LockStrategy) {
         val appCtx = context.applicationContext
         HzPrefsStore.init(appCtx)
-        if (activeTokenHolder != null && activeTokenHolder !== serviceToken) {
-            OplusScreenModeBridge.releaseAllGlobal(activeTokenHolder!!)
-        }
-        activeTokenHolder = serviceToken
         if (rate == RateTier.AUTO) return
         if (isPowerSavePausePolicyActive(appCtx)) {
             pauseForPowerSave(appCtx, serviceToken)
             return
         }
         setPausedFlag(false)
-        applyEffectiveLock(appCtx, rate, strategy, explicitToken = serviceToken)
+        // 无令牌持久锁已生效时，服务仅负责常驻快捷通知与事件监听，无需重复下发
+        if (!appliedTokenBound && appliedRate == rate && appliedStrategy == strategy) {
+            AppLog.i("Orch", "常驻通知服务接入 ${rate.label}/${strategy.title}（无令牌持久锁已生效，跳过重复下发）")
+            return
+        }
+        val sameTokenBinding = appliedTokenBound &&
+            activeTokenHolder === serviceToken &&
+            appliedToken === serviceToken &&
+            appliedRate == rate &&
+            appliedStrategy == strategy
+        if (sameTokenBinding) {
+            AppLog.i("Orch", "保活服务 token 接入 ${rate.label}/${strategy.title}（已生效，跳过重复下发）")
+            return
+        }
+        AppLog.i("Orch", "保活/通知服务接入 ${rate.label}/${strategy.title}（校验下发）")
+        applyEffectiveLock(appCtx, rate, strategy, explicitToken = serviceToken, manageService = false)
     }
 
     /**
@@ -269,12 +359,13 @@ object HzOrchestrator {
         val state = HzPrefsStore.state.value
         val target = state.effectiveTargetRate
         if (target == RateTier.AUTO) {
+            AppLog.i("Orch", "服务自愈: 目标为自动，释放锁定")
             releaseAll(appCtx, extraToken = serviceToken)
             requestTileRefresh(appCtx)
             return
         }
-        activeTokenHolder = serviceToken
-        applyEffectiveLock(appCtx, target, state.strategy, explicitToken = serviceToken)
+        AppLog.i("Orch", "服务自愈: 重新下发 ${target.label}/${state.strategy.title}")
+        applyEffectiveLock(appCtx, target, state.strategy, explicitToken = serviceToken, manageService = false)
         state.activeForegroundOverridePkg?.let { pkg ->
             OplusScreenModeBridge.requestPerAppRate(pkg, target.rateId)
         }
@@ -289,7 +380,57 @@ object HzOrchestrator {
         setPausedFlag(true)
         releaseAll(appCtx, extraToken = serviceToken)
         if (!wasPaused) {
+            AppLog.i(
+                "Orch",
+                "省电暂停：释放全部锁定（目标 ${HzPrefsStore.state.value.effectiveTargetRate.label}）",
+            )
             HzPrefsStore.updateActionStatus("省电模式已暂停", true)
+        }
+        requestTileRefresh(appCtx)
+    }
+
+    /**
+     * 应用回到前台时调用：
+     * - 校准省电暂停状态；
+     * - 若当前进程尚未下发过锁定（例如冷启/重启后），补发一次持久锁定；
+     * - 若开启了常驻通知或处于令牌保活回退模式，确保通知服务在位。
+     */
+    @Synchronized
+    fun ensureActiveLock(context: Context) {
+        val appCtx = context.applicationContext
+        HzPrefsStore.init(appCtx)
+        if (isPowerSavePausePolicyActive(appCtx) || pausedByPowerSave) {
+            reconcilePowerSaveLocked(appCtx)
+            return
+        }
+        val state = HzPrefsStore.state.value
+        val target = state.effectiveTargetRate
+        if (target == RateTier.AUTO) return
+        val strategy = state.strategy
+        val alreadyApplied = appliedRate == target &&
+            appliedStrategy == strategy &&
+            (!appliedTokenBound || (activeTokenHolder != null && activeTokenHolder !== processToken && HzKeepAliveService.isAlive))
+        if (alreadyApplied) {
+            if (state.showNotification && !HzKeepAliveService.isAlive) {
+                HzKeepAliveService.startOrUpdate(appCtx, target, strategy)
+            }
+            return
+        }
+        val tokenType = when {
+            activeTokenHolder == null -> "null"
+            activeTokenHolder === processToken -> "process"
+            else -> "service"
+        }
+        AppLog.i(
+            "Orch",
+            "前台回到应用：校准 ${target.label}/${strategy.title} 锁定（服务存活=${HzKeepAliveService.isAlive}, token=$tokenType, 令牌保活=$appliedTokenBound）",
+        )
+        val res = applyEffectiveLock(appCtx, target, strategy)
+        if (res.ok) {
+            HzPrefsStore.updateActionStatus("${target.label} · ${strategy.title}", true)
+        }
+        state.activeForegroundOverridePkg?.let { pkg ->
+            OplusScreenModeBridge.requestPerAppRate(pkg, target.rateId)
         }
         requestTileRefresh(appCtx)
     }
@@ -311,6 +452,10 @@ object HzOrchestrator {
         if (!pausePolicy) {
             if (pausedByPowerSave) {
                 setPausedFlag(false)
+                AppLog.i(
+                    "Orch",
+                    "退出省电暂停：恢复 ${state.effectiveTargetRate.label}/${state.strategy.title}",
+                )
                 reapplyPersistedTargetLocked(appCtx)
             }
             return false
@@ -319,6 +464,7 @@ object HzOrchestrator {
             if (pausedByPowerSave) {
                 setPausedFlag(false)
                 releaseAll(appCtx)
+                AppLog.i("Orch", "省电暂停解除：当前目标为自动")
                 HzPrefsStore.updateActionStatus("已恢复自动", true)
                 requestTileRefresh(appCtx)
             }
@@ -327,6 +473,10 @@ object HzOrchestrator {
         if (!pausedByPowerSave) {
             setPausedFlag(true)
             releaseAll(appCtx)
+            AppLog.i(
+                "Orch",
+                "进入省电暂停：释放全部锁定（目标 ${state.effectiveTargetRate.label}/${state.strategy.title}）",
+            )
             HzPrefsStore.updateActionStatus("省电模式已暂停", true)
             requestTileRefresh(appCtx)
         }
@@ -337,6 +487,7 @@ object HzOrchestrator {
     fun setPowerSaveAutoRelease(context: Context, enabled: Boolean) {
         val appCtx = context.applicationContext
         HzPrefsStore.init(appCtx)
+        AppLog.i("Orch", "切换「省电时暂停」= $enabled")
         HzPrefsStore.setAutoReleaseOnPowerSave(enabled)
         reconcilePowerSaveLocked(appCtx)
     }
@@ -345,6 +496,7 @@ object HzOrchestrator {
         val state = HzPrefsStore.state.value
         val target = state.effectiveTargetRate
         if (target == RateTier.AUTO) {
+            AppLog.i("Orch", "恢复自动：释放锁定")
             releaseAll(appCtx)
             HzPrefsStore.updateActionStatus("已恢复自动", true)
             requestTileRefresh(appCtx)
@@ -361,16 +513,30 @@ object HzOrchestrator {
     }
 
     /**
-     * Called from service onDestroy: if the user still wants a lock active, keep (or rebuild)
-     * the tokenless 70-level safety net alive until START_STICKY respawns the service.
-     * 注意：判断只看“是否仍需锁定且未被省电暂停”，不依赖 requiresTokenService——
-     * 否则切到温和策略时 stopService 触发的 onDestroy 会清掉刚下发的 70 级锁。
+     * Called from service onDestroy:
+     * - 无令牌持久模式下，服务停止/销毁绝不撤销正在生效的 70/140/150 持久锁定；
+     * - 仅在令牌保活回退模式下清理该 serviceToken，并保留 70 级安全网。
      */
     @Synchronized
     fun onServiceDestroyed(context: Context, serviceToken: IBinder) {
         HzPrefsStore.init(context)
         val state = HzPrefsStore.state.value
+        val heldByService = appliedTokenBound && (activeTokenHolder === serviceToken || appliedToken === serviceToken)
+        if (!heldByService) {
+            AppLog.i(
+                "Orch",
+                "通知/保活服务销毁：无令牌持久锁不受影响（目标 ${state.effectiveTargetRate.label}/${state.strategy.title}）",
+            )
+            if (activeTokenHolder === serviceToken) activeTokenHolder = null
+            if (appliedToken === serviceToken) appliedToken = null
+            return
+        }
         val keepSafetyNet = !pausedByPowerSave && state.effectiveTargetRate != RateTier.AUTO
+        AppLog.i(
+            "Orch",
+            "保活服务销毁：清理服务 token，保留 70 级安全网=$keepSafetyNet " +
+                "(目标 ${state.effectiveTargetRate.label}/策略 ${state.strategy.title})",
+        )
         OplusScreenModeBridge.requestFriendlyToken70(open = false, rateId = 0, token = serviceToken)
         OplusScreenModeBridge.requestStrong140(enter = false, rateId = 0, token = serviceToken)
         OplusScreenModeBridge.requestUltra150(enter = false, rateId = 0, token = serviceToken)
@@ -382,14 +548,24 @@ object HzOrchestrator {
         if (activeTokenHolder === serviceToken) {
             activeTokenHolder = null
         }
+        if (appliedToken === serviceToken) {
+            appliedToken = null
+            appliedRate = null
+            appliedStrategy = null
+            appliedTokenBound = false
+        }
     }
 
     @Synchronized
     fun releaseAll(context: Context, extraToken: IBinder? = null) {
         OplusScreenModeBridge.releaseAllGlobal(processToken)
-        activeTokenHolder?.let { OplusScreenModeBridge.releaseAllGlobal(it) }
-        extraToken?.let { OplusScreenModeBridge.releaseAllGlobal(it) }
+        activeTokenHolder?.let { if (it !== processToken) OplusScreenModeBridge.releaseAllGlobal(it) }
+        extraToken?.let { if (it !== processToken && it !== activeTokenHolder) OplusScreenModeBridge.releaseAllGlobal(it) }
         activeTokenHolder = null
+        appliedTokenBound = false
+        appliedToken = null
+        appliedRate = null
+        appliedStrategy = null
     }
 
     /**
@@ -411,16 +587,7 @@ object HzOrchestrator {
         activeTokenHolder?.let { OplusScreenModeBridge.releaseAllGlobal(it) }
         activeTokenHolder = null
 
-        return when (state.strategy) {
-            LockStrategy.FRIENDLY_70 -> {
-                val memcRes = OplusScreenModeBridge.requestFriendly70(open = true, rateId = rate.rateId)
-                if (memcRes.ok) {
-                    memcRes
-                } else {
-                    OplusScreenModeBridge.requestFriendlyToken70(open = true, rateId = rate.rateId, token = token)
-                }
-            }
-
+        val result = when (state.strategy) {
             LockStrategy.STRONG_140 -> {
                 OplusScreenModeBridge.requestFriendly70(open = true, rateId = rate.rateId)
                 OplusScreenModeBridge.requestStrong140(enter = true, rateId = rate.rateId, token = token)
@@ -437,6 +604,11 @@ object HzOrchestrator {
                 if (psRes.ok) psRes else (nearRes ?: psRes)
             }
         }
+        AppLog.i(
+            "Orch",
+            "自检探测 ${rate.label}/${state.strategy.title} → ${if (result.ok) "成功" else "失败：${result.detail}"}",
+        )
+        return result
     }
 
     /** 结束自检探测并按持久化状态恢复（含当前生效的前台覆盖与省电暂停态）。 */
@@ -450,6 +622,7 @@ object HzOrchestrator {
         if (probeSavedPaused) {
             setPausedFlag(true)
             releaseAll(appCtx)
+            AppLog.i("Orch", "自检结束：恢复省电暂停态（已释放临时锁定）")
             requestTileRefresh(appCtx)
             return
         }
@@ -458,9 +631,11 @@ object HzOrchestrator {
         if (target == RateTier.AUTO) {
             releaseAll(appCtx)
             HzKeepAliveService.stop(appCtx)
+            AppLog.i("Orch", "自检结束：恢复自动（已释放临时锁定）")
             requestTileRefresh(appCtx)
             return
         }
+        AppLog.i("Orch", "自检结束：恢复 ${target.label}/${state.strategy.title}")
         val res = applyEffectiveLock(appCtx, target, state.strategy)
         val statusText = if (res.ok) "${target.label} · ${state.strategy.title}" else "锁定失败：${res.detail}"
         HzPrefsStore.updateActionStatus(statusText, res.ok)
@@ -474,7 +649,12 @@ object HzOrchestrator {
         HzPrefsStore.init(context)
         HzPrefsStore.setPerAppRule(packageName, tier)
         val rateId = tier?.rateId ?: RateTier.AUTO.rateId
-        return OplusScreenModeBridge.requestPerAppRate(packageName, rateId)
+        val result = OplusScreenModeBridge.requestPerAppRate(packageName, rateId)
+        AppLog.i(
+            "Orch",
+            "应用规则 ${packageName} → ${tier?.label ?: "跟随全局"}：${if (result.ok) "成功" else "失败：${result.detail}"}",
+        )
+        return result
     }
 
     fun pushAllPerAppPins(context: Context): Pair<Int, Int> {
@@ -486,6 +666,7 @@ object HzOrchestrator {
                 okCount++
             }
         }
+        AppLog.i("Orch", "推送全部应用规则：成功 $okCount/${rules.size}")
         return okCount to rules.size
     }
 
@@ -496,6 +677,7 @@ object HzOrchestrator {
             OplusScreenModeBridge.requestPerAppRate(pkg, RateTier.AUTO.rateId)
         }
         HzPrefsStore.clearAllPerAppRules()
+        AppLog.i("Orch", "清空全部应用规则：${existing.size} 个")
         return existing.size
     }
 
@@ -512,6 +694,7 @@ object HzOrchestrator {
         } else {
             if (state.globalRate == RateTier.AUTO) RateTier.HZ_120 else RateTier.AUTO
         }
+        AppLog.i("Orch", "快捷磁贴切换：${state.globalRate.label} → ${next.label}")
         applyGlobal(appCtx, next, state.strategy, persist = true)
     }
 

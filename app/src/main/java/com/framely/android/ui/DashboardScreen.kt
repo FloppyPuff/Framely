@@ -43,12 +43,9 @@ import androidx.compose.ui.unit.sp
 import com.framely.android.core.DisplayTelemetry
 import com.framely.android.core.HzPrefsStore
 import com.framely.android.core.HzUiState
-import com.framely.android.core.LockStrategy
 import com.framely.android.core.RateTier
-import com.framely.android.ui.components.CadenceLineIcons
 import com.framely.android.ui.components.CadenceNavIcons
 import com.framely.android.ui.components.LinenBottomDockContentSpacer
-import com.framely.android.ui.components.LinenFormCaption
 import com.framely.android.ui.components.LinenGroupedCard
 import com.framely.android.ui.components.LinenSegmentedPillRow
 import com.framely.android.ui.components.linenEdgeArrivalHaptics
@@ -64,13 +61,6 @@ import kotlin.math.roundToInt
 
 private val SecondaryTiers = listOf(RateTier.AUTO, RateTier.HZ_90, RateTier.HZ_60)
 private val SecondaryTierLabels = listOf("自动", "90 Hz", "60 Hz")
-private val StrategyLabels = LockStrategy.entries.map { it.title }
-
-private fun strategyDescription(strategy: LockStrategy): String = when (strategy) {
-    LockStrategy.FRIENDLY_70 -> "仅修改系统偏好，功耗与兼容性最佳"
-    LockStrategy.STRONG_140 -> "常规锁帧策略，平衡高刷流畅与续航"
-    LockStrategy.ULTRA_150 -> "持续覆写系统限制，防止应用强制降帧"
-}
 
 private enum class HeroBadgeStyle { STABLE, DROP, PAUSED }
 
@@ -104,7 +94,6 @@ fun DashboardScreen(
     a11yRunning: Boolean,
     pendingRecommendedCount: Int,
     onSelectRate: (RateTier) -> Unit,
-    onSelectStrategy: (LockStrategy) -> Unit,
     onOpenApps: () -> Unit,
     onShowToast: (String, Boolean) -> Unit,
     scrollState: ScrollState,
@@ -123,14 +112,14 @@ fun DashboardScreen(
         telemetry.physicalHz < activeRate.hz - 8f
 
     val strategyText = if (isAuto) {
-        "智能自动模式"
+        "智能自动"
     } else {
-        "目标锁定 ${activeRate.shortLabel} · ${uiState.strategy.title}"
+        "目标锁定 ${activeRate.shortLabel}"
     }
     val badgeText = when {
         paused -> "省电已暂停"
-        isDrop -> "系统降频 · 覆写中"
-        isAuto -> "自适应运行"
+        isDrop -> "系统限帧中"
+        isAuto -> "自动调节"
         else -> "稳帧运行"
     }
     val badgeStyle = when {
@@ -180,7 +169,7 @@ fun DashboardScreen(
         val latest = HzPrefsStore.state.value
         if (latest.lastActionOk && latest.globalRate == tier) {
             onShowToast(
-                if (tier == RateTier.AUTO) "已切换为智能自动刷新率" else "全局刷新率已设为 ${tier.hz}Hz",
+                if (tier == RateTier.AUTO) "已恢复自动刷新率" else "已设为 ${tier.hz}Hz",
                 false,
             )
         } else {
@@ -378,58 +367,16 @@ fun DashboardScreen(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
-        // 模块 C：锁定策略三列 Bento 微卡
-        Text(
-            text = "锁定方式",
-            style = typography.rowSub.copy(
-                fontFamily = displayFont,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = colors.secondary,
-            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-        ) {
-            LockStrategy.entries.forEach { strategy ->
-                StrategyCard(
-                    strategy = strategy,
-                    selected = uiState.strategy == strategy,
-                    onClick = {
-                        haptics.click()
-                        onSelectStrategy(strategy)
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = strategyDescription(uiState.strategy),
-            style = typography.rowSub.copy(
-                fontFamily = displayFont,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.Normal,
-            ),
-            color = colors.tertiary,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
-
-        Spacer(Modifier.height(16.dp))
-
-        // 模块 D：跨页联动「应用独立规则」摘要卡
+        // 模块 C：跨页联动「按应用设置」摘要卡
         val customCount = uiState.perAppRules.size
         val summarySub = when {
             !a11yRunning && pendingRecommendedCount > 0 ->
-                "无障碍未开启 · $pendingRecommendedCount 项推荐待应用"
-            !a11yRunning -> "无障碍未开启 · 已配置 $customCount 个应用"
-            customCount > 0 -> "运行中 · 已自定义 $customCount 个应用"
-            else -> "运行中 · 全部应用跟随首页"
+                "未开启自动切换 · $pendingRecommendedCount 项推荐"
+            !a11yRunning -> "未开启自动切换 · 已设 $customCount 个应用"
+            customCount > 0 -> "自动切换已开启 · 已设 $customCount 个应用"
+            else -> "自动切换已开启 · 全部跟随首页"
         }
         val summaryInteraction = remember { MutableInteractionSource() }
         LinenGroupedCard(
@@ -466,7 +413,7 @@ fun DashboardScreen(
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "应用独立规则",
+                        text = "按应用设置",
                         style = typography.rowSub.copy(
                             fontFamily = displayFont,
                             fontSize = 14.5.sp,
@@ -704,72 +651,6 @@ private fun PrimaryRateCard(
                 fontFeatureSettings = "tnum",
             ),
             color = if (selected) accentColor else colors.ink,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun StrategyCard(
-    strategy: LockStrategy,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalLinenColors.current
-    val typography = LocalLinenTypography.current
-    val displayFont = DisplayFontFamily
-    val interactionSource = remember { MutableInteractionSource() }
-    val shape = ContinuousRoundedCornerShape(18.dp)
-    Column(
-        modifier = modifier
-            .linenPressScale(interactionSource, pressedScale = 0.96f)
-            .clip(shape)
-            .background(if (selected) colors.cobaltSoft else colors.card)
-            .border(
-                width = 1.5.dp,
-                color = if (selected) colors.cobaltRest else colors.hairline,
-                shape = shape,
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 10.dp, vertical = 12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = strategy.title,
-                style = typography.optionTitle.copy(
-                    fontFamily = displayFont,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = if (selected) colors.cobalt else colors.ink,
-                maxLines = 1,
-            )
-            Spacer(Modifier.weight(1f))
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .background(colors.cobalt, CircleShape),
-                )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = strategy.shortTag,
-            style = typography.caption.copy(
-                fontFamily = displayFont,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = colors.secondary,
             maxLines = 1,
         )
     }

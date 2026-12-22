@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.update
 
 data class HzUiState(
     val globalRate: RateTier = RateTier.AUTO,
-    val strategy: LockStrategy = LockStrategy.STRONG_140,
+    val strategy: LockStrategy = LockStrategy.ULTRA_150,
     val bootRestore: Boolean = true,
     val autoReleaseOnPowerSave: Boolean = true,
     val tileCycle144: Boolean = true,
@@ -25,9 +25,13 @@ data class HzUiState(
     val lastActionOk: Boolean = true,
     val colorScheme: LinenColorScheme = LinenColorScheme.SOFT_BENTO,
     val themeMode: LinenThemeMode = LinenThemeMode.SYSTEM,
+    val onboardingCompleted: Boolean = false,
 ) {
     val effectiveTargetRate: RateTier
         get() = activeForegroundOverrideRate ?: globalRate
+
+    val suppressAdfr: Boolean
+        get() = strategy.suppressAdfr
 }
 
 object HzPrefsStore {
@@ -43,6 +47,7 @@ object HzPrefsStore {
     private const val KEY_PAUSED_BY_POWER_SAVE = "paused_by_power_save"
     private const val KEY_COLOR_SCHEME = "linen_color_scheme"
     private const val KEY_THEME_MODE = "linen_theme_mode"
+    private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
 
     private lateinit var prefs: SharedPreferences
 
@@ -58,7 +63,7 @@ object HzPrefsStore {
 
     private fun loadFromPrefs(): HzUiState {
         val globalRate = RateTier.fromRateId(prefs.getInt(KEY_GLOBAL_RATE, RateTier.AUTO.rateId))
-        val strategy = LockStrategy.fromCode(prefs.getString(KEY_STRATEGY, LockStrategy.STRONG_140.code))
+        val strategy = LockStrategy.fromCode(prefs.getString(KEY_STRATEGY, LockStrategy.ULTRA_150.code))
         val bootRestore = prefs.getBoolean(KEY_BOOT_RESTORE, true)
         val powerSaveRelease = prefs.getBoolean(KEY_POWER_SAVE_RELEASE, true)
         val tileCycle144 = prefs.getBoolean(KEY_TILE_CYCLE_144, true)
@@ -81,6 +86,7 @@ object HzPrefsStore {
         val themeModeRaw = prefs.getString(KEY_THEME_MODE, null)
         val themeMode = LinenThemeMode.entries.firstOrNull { it.name == themeModeRaw }
             ?: LinenThemeMode.SYSTEM
+        val onboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
         return HzUiState(
             globalRate = globalRate,
             strategy = strategy,
@@ -93,6 +99,7 @@ object HzPrefsStore {
             pausedByPowerSave = pausedByPowerSave,
             colorScheme = colorScheme,
             themeMode = themeMode,
+            onboardingCompleted = onboardingCompleted,
         )
     }
 
@@ -150,6 +157,11 @@ object HzPrefsStore {
     fun setThemeMode(mode: LinenThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
         _state.update { it.copy(themeMode = mode) }
+    }
+
+    fun setOnboardingCompleted(completed: Boolean) {
+        prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
+        _state.update { it.copy(onboardingCompleted = completed) }
     }
 
     fun setPerAppRule(packageName: String, rate: RateTier?) {

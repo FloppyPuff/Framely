@@ -117,12 +117,12 @@ internal fun formatModeLabel(tier: RateTier?): String = when (tier) {
 
 /** 展开抽屉底部推荐条的行动提示（不再重复行副标题里的掉帧原因）。 */
 private fun recommendationActionHint(tier: RateTier?): String = when (tier) {
-    null -> "推荐设 同首页 · 跟随全局设置"
-    RateTier.AUTO -> "推荐设 自动 · 避免取景异常"
-    RateTier.HZ_144 -> "推荐设 144Hz · 释放高帧性能"
-    RateTier.HZ_120 -> "推荐设 120Hz · 稳定防掉帧"
-    RateTier.HZ_90 -> "推荐设 90Hz · 平衡流畅与功耗"
-    RateTier.HZ_60 -> "推荐设 60Hz · 控制发热与功耗"
+    null -> "建议：同首页（跟随全局）"
+    RateTier.AUTO -> "建议：自动（避免相机异常）"
+    RateTier.HZ_144 -> "建议：144Hz（更顺滑）"
+    RateTier.HZ_120 -> "建议：120Hz（防掉帧）"
+    RateTier.HZ_90 -> "建议：90Hz（流畅兼顾省电）"
+    RateTier.HZ_60 -> "建议：60Hz（更省电）"
 }
 
 @Composable
@@ -140,7 +140,7 @@ fun PerAppTopBar(
     HzPageHeader(title = "应用刷新率") {
         if (a11yRunning) {
             HzPill(
-                text = "监听中",
+                text = "自动切换中",
                 containerColor = colors.successSoft,
                 contentColor = colors.success,
                 pulseDot = true,
@@ -247,7 +247,7 @@ fun PerAppScreen(
         }
         changed.forEach { (pkg, tier) -> onSetPerAppRule(pkg, tier) }
         onShowActionToast(
-            "已为 ${changed.size} 个应用配置推荐档位",
+            "已为 ${changed.size} 个应用套用推荐",
             "撤销",
         ) {
             changed.forEach { (pkg, _) ->
@@ -277,17 +277,29 @@ fun PerAppScreen(
                                 .padding(start = 14.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "开启无障碍以自动切换应用刷新率",
-                                style = typography.rowSub.copy(
-                                    fontFamily = DisplayFontFamily,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    lineHeight = 17.sp,
-                                ),
-                                color = colors.ink,
-                                modifier = Modifier.weight(1f),
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "开启自动切换，打开应用自动生效",
+                                    style = typography.rowSub.copy(
+                                        fontFamily = DisplayFontFamily,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        lineHeight = 17.sp,
+                                    ),
+                                    color = colors.ink,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "开启后建议在多任务中锁定帧律，避免划掉失效",
+                                    style = typography.caption.copy(
+                                        fontFamily = DisplayFontFamily,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        fontWeight = FontWeight.Normal,
+                                    ),
+                                    color = colors.secondary,
+                                )
+                            }
                             Spacer(Modifier.width(10.dp))
                             HzPill(
                                 text = "去开启 →",
@@ -375,7 +387,7 @@ fun PerAppScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "已自定义 ${uiState.perAppRules.size} 个应用规则",
+                        text = "已单独设置 ${uiState.perAppRules.size} 个应用",
                         style = typography.rowSub.copy(
                             fontFamily = DisplayFontFamily,
                             fontSize = 12.sp,
@@ -426,9 +438,9 @@ fun PerAppScreen(
                 ) {
                     Text(
                         text = if (configuredEmpty) {
-                            "暂未自定义任何应用规则\n点击任意应用行即可单独设定档位"
+                            "还没有单独设置的应用\n点任意应用即可为它选档位"
                         } else {
-                            "未找到匹配的应用"
+                            "没有找到匹配的应用"
                         },
                         style = typography.rowSub.copy(
                             fontFamily = DisplayFontFamily,
@@ -472,7 +484,7 @@ fun PerAppScreen(
                         },
                         onAdopt = { tier ->
                             onSetPerAppRule(item.packageName, tier)
-                            onShowToast("${item.label}：已采用推荐 ${formatModeLabel(tier)}", false)
+                            onShowToast("${item.label}：已套用推荐 ${formatModeLabel(tier)}", false)
                         },
                     )
                 }
@@ -559,7 +571,7 @@ private fun LinenSearchField(
                 Box(modifier = Modifier.weight(1f)) {
                     if (value.isEmpty()) {
                         Text(
-                            text = "搜索应用名称...",
+                            text = "搜索应用",
                             style = typography.rowSub.copy(
                                 fontFamily = displayFont,
                                 fontSize = 13.5.sp,
@@ -711,7 +723,7 @@ private fun PerAppAccordionCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = item.oemNote ?: "未发现已知刷新率限制",
+                    text = item.oemNote ?: "默认跟随首页设置",
                     style = typography.rowSub.copy(
                         fontFamily = displayFont,
                         fontSize = 11.5.sp,
@@ -927,7 +939,7 @@ fun PerAppHelpDialog(
     LinenModalDialog(
         visible = visible,
         onDismissRequest = onDismiss,
-        title = "应用刷新率选项说明",
+        title = "选项说明",
         confirmButton = {
             HzDialogButton(
                 text = "我知道了",
@@ -939,9 +951,10 @@ fun PerAppHelpDialog(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             listOf(
-                "同首页" to "和首页全局策略保持一致（当前 $currentGlobalLabel）",
-                "自动" to "仅在此应用内临时取消锁帧，交由系统动态调节",
-                "固定档位 (60–144Hz)" to "切换到此应用时自动锁定为对应刷新率",
+                "同首页" to "跟随首页的刷新率设置（当前 $currentGlobalLabel）",
+                "自动" to "打开该应用时恢复系统自动调节",
+                "固定档位（60–144Hz）" to "打开该应用时自动切到指定刷新率",
+                "自动切换防失效" to "按应用自动切换需开启系统辅助开关；建议在多任务中锁定帧律卡片（或在设置中隐藏卡片），避免划掉后失效",
             ).forEach { (title, description) ->
                 Column(
                     modifier = Modifier

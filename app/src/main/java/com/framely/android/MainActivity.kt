@@ -41,9 +41,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.framely.android.core.AppLog
 import com.framely.android.core.HzOrchestrator
 import com.framely.android.core.HzPrefsStore
 import com.framely.android.core.LiveRefreshMonitor
+import com.framely.android.core.LockStrategy
 import com.framely.android.core.OplusScreenModeBridge
 import com.framely.android.core.RateTier
 import com.framely.android.service.AppSwitchAccessibilityService
@@ -53,12 +55,14 @@ import com.framely.android.ui.DashboardTopBar
 import com.framely.android.ui.DiagnosticsScreen
 import com.framely.android.ui.InstalledAppItem
 import com.framely.android.ui.LaunchableAppsCache
+import com.framely.android.ui.OnboardingDialog
 import com.framely.android.ui.PerAppHelpDialog
 import com.framely.android.ui.PerAppScreen
 import com.framely.android.ui.PerAppTopBar
 import com.framely.android.ui.RefreshSelfTestDialog
 import com.framely.android.ui.RestoreDefaultDialog
 import com.framely.android.ui.SettingsTopBar
+import com.framely.android.ui.UsageLogDialog
 import com.framely.android.ui.tabPagerPageTransition
 import com.framely.android.ui.components.CadenceNavIcons
 import com.framely.android.ui.components.HzExtraIcons
@@ -123,14 +127,18 @@ class MainActivity : ComponentActivity() {
                         HzOrchestrator.applyGlobal(applicationContext, rate)
                         refreshMonitor.refreshSnapshot()
                     },
-                    onSelectStrategy = { strategy ->
+                    onToggleSuppressAdfr = { enabled ->
+                        val strategy = if (enabled) LockStrategy.ULTRA_150 else LockStrategy.STRONG_140
                         val currentRate = HzPrefsStore.state.value.globalRate
                         HzPrefsStore.setStrategy(strategy)
                         if (currentRate != RateTier.AUTO) {
                             HzOrchestrator.applyGlobal(applicationContext, currentRate, strategy)
                             refreshMonitor.refreshSnapshot()
                         } else {
-                            HzPrefsStore.updateActionStatus("已切换为「${strategy.title}」模式", true)
+                            HzPrefsStore.updateActionStatus(
+                                if (enabled) "已开启防止静止降频" else "已允许静止动态降频",
+                                true,
+                            )
                         }
                     },
                     onSetPerApp = { pkg, tier ->
@@ -173,8 +181,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 校准省电暂停状态：进程被回收后运行期暂停标记可能早于广播恢复，这里按当前系统状态对齐
-        HzOrchestrator.reconcilePowerSave(applicationContext)
+        // 校准省电暂停状态，并检查保活 token 是否已随系统回收/进程重启丢失；必要时重建完整锁定
+        HzOrchestrator.ensureActiveLock(applicationContext)
         applyExcludeFromRecents(HzPrefsStore.state.value.excludeFromRecents)
     }
 
@@ -209,7 +217,7 @@ class MainActivity : ComponentActivity() {
 private fun FindX10HzApp(
     monitor: LiveRefreshMonitor,
     onApplyGlobal: (RateTier) -> Unit,
-    onSelectStrategy: (com.framely.android.core.LockStrategy) -> Unit,
+    onToggleSuppressAdfr: (Boolean) -> Unit,
     onSetPerApp: (String, RateTier?) -> Unit,
     onClearAllPerApp: () -> Unit,
     onToggleExcludeFromRecents: (Boolean) -> Unit,
@@ -256,7 +264,7 @@ private fun FindX10HzApp(
                 android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-        }
+        }.onFailure { AppLog.w("UI", "打开无障碍设置失败: ${it.javaClass.simpleName}: ${it.message}") }
     }
 
     // 应用列表进程级预取（首页摘要与按应用页共用同一份缓存）
@@ -302,6 +310,8 @@ private fun FindX10HzApp(
     var showRestoreDialog by remember { mutableStateOf(false) }
     var showSelfTestDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showUsageLogDialog by remember { mutableStateOf(false) }
+    var showOnboardingDialog by remember { mutableStateOf(!uiState.onboardingCompleted) }
     val showToast: (String, Boolean) -> Unit = { message, isError ->
         toastSeq += 1L
         toastActionLabel = null
@@ -450,7 +460,6 @@ private fun FindX10HzApp(
                             a11yRunning = a11yRunning,
                             pendingRecommendedCount = pendingRecommendedCount,
                             onSelectRate = onApplyGlobal,
-                            onSelectStrategy = onSelectStrategy,
                             onOpenApps = { handleTabSelect(1, false) },
                             onShowToast = showToast,
                             scrollState = dashboardScroll,
@@ -472,6 +481,7 @@ private fun FindX10HzApp(
                             uiState = uiState,
                             serviceReady = serviceReady,
                             scrollState = settingsScroll,
+                            onToggleSuppressAdfr = onToggleSuppressAdfr,
                             onToggleBootRestore = { HzPrefsStore.setBootRestore(it) },
                             onTogglePowerSaveRelease = { HzOrchestrator.setPowerSaveAutoRelease(context, it) },
                             onToggleTile144 = { HzPrefsStore.setTileCycle144(it) },
@@ -480,6 +490,8 @@ private fun FindX10HzApp(
                             onSelectColorScheme = onSelectColorScheme,
                             onSelectThemeMode = onSelectThemeMode,
                             onRequestSelfTest = { showSelfTestDialog = true },
+                            onRequestOnboarding = { showOnboardingDialog = true },
+                            onRequestUsageLog = { showUsageLogDialog = true },
                             onRequestRestoreDefault = { showRestoreDialog = true },
                             onShowToast = showToast,
                         )
@@ -617,6 +629,23 @@ private fun FindX10HzApp(
                         showRestoreDialog = false
                         onApplyGlobal(RateTier.AUTO)
                         showToast("已恢复默认，全局刷新率回到自动", false)
+                    },
+                )
+
+                // 2.8 使用日志弹窗（查看 / 复制 / 清空本机诊断日志）
+                UsageLogDialog(
+                    visible = showUsageLogDialog,
+                    onDismiss = { showUsageLogDialog = false },
+                )
+
+                // 2.9 首次启动与设置页重看引导弹窗（位于 cadenceGlassSource 兄弟浮层区）
+                OnboardingDialog(
+                    visible = showOnboardingDialog,
+                    onFinish = {
+                        showOnboardingDialog = false
+                        if (!uiState.onboardingCompleted) {
+                            HzPrefsStore.setOnboardingCompleted(true)
+                        }
                     },
                 )
             }

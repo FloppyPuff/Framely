@@ -1,6 +1,10 @@
 package com.framely.android.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,6 +29,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -34,18 +40,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.framely.android.core.AppLog
 import com.framely.android.core.HzUiState
 import com.framely.android.core.RateTier
 import com.framely.android.ui.components.CadenceLineIcons
@@ -67,7 +77,12 @@ import com.framely.android.ui.theme.LocalLinenTypography
 import com.framely.android.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -87,6 +102,7 @@ fun DiagnosticsScreen(
     uiState: HzUiState,
     serviceReady: Boolean,
     scrollState: ScrollState,
+    onToggleSuppressAdfr: (Boolean) -> Unit,
     onToggleBootRestore: (Boolean) -> Unit,
     onTogglePowerSaveRelease: (Boolean) -> Unit,
     onToggleTile144: (Boolean) -> Unit,
@@ -95,6 +111,8 @@ fun DiagnosticsScreen(
     onSelectColorScheme: (LinenColorScheme) -> Unit,
     onSelectThemeMode: (LinenThemeMode) -> Unit,
     onRequestSelfTest: () -> Unit,
+    onRequestOnboarding: () -> Unit,
+    onRequestUsageLog: () -> Unit,
     onRequestRestoreDefault: () -> Unit,
     onShowToast: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -135,6 +153,14 @@ fun DiagnosticsScreen(
         LinenFormCaption(text = "功能")
         LinenGroupedCard {
             LinenSwitchRow(
+                icon = CadenceLineIcons.MotionSpeed,
+                label = "防止静止降频",
+                description = "关闭后，静止画面可自动降频更省电",
+                checked = uiState.suppressAdfr,
+                onCheckedChange = onToggleSuppressAdfr,
+            )
+            CardDivider(startIndent = 50.dp)
+            LinenSwitchRow(
                 icon = CadenceLineIcons.Restore,
                 label = "重启手机后自动恢复",
                 checked = uiState.bootRestore,
@@ -151,7 +177,7 @@ fun DiagnosticsScreen(
             LinenSwitchRow(
                 icon = CadenceLineIcons.Widgets,
                 label = "快捷开关支持 144Hz",
-                description = "在下拉控制中心添加磁贴一键切换",
+                description = "可在手机控制中心添加快捷开关",
                 checked = uiState.tileCycle144,
                 onCheckedChange = onToggleTile144,
             )
@@ -166,7 +192,7 @@ fun DiagnosticsScreen(
             LinenSwitchRow(
                 icon = CadenceLineIcons.Bell,
                 label = "显示常驻通知",
-                description = "增强前台保活并在状态栏查看锁定态",
+                description = "关闭后不显示通知，刷新率依然生效",
                 checked = uiState.showNotification,
                 onCheckedChange = onToggleShowNotification,
             )
@@ -213,8 +239,8 @@ fun DiagnosticsScreen(
 
         Spacer(Modifier.height(20.dp))
 
-        // 3. 诊断与维护
-        LinenFormCaption(text = "诊断与维护")
+        // 3. 工具与帮助
+        LinenFormCaption(text = "工具与帮助")
         LinenGroupedCard {
             val testInteraction = remember { MutableInteractionSource() }
             Row(
@@ -238,7 +264,7 @@ fun DiagnosticsScreen(
                 )
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    text = "检测 120/144Hz",
+                    text = "测试刷新率",
                     style = rowTitleStyle,
                     color = colors.ink,
                     modifier = Modifier.weight(1f),
@@ -248,6 +274,75 @@ fun DiagnosticsScreen(
                     contentDescription = null,
                     tint = colors.tertiary,
                     modifier = Modifier.size(16.dp),
+                )
+            }
+            CardDivider(startIndent = 50.dp)
+            val guideInteraction = remember { MutableInteractionSource() }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = guideInteraction,
+                        indication = null,
+                    ) {
+                        haptics.tick()
+                        onRequestOnboarding()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = CadenceLineIcons.Info,
+                    contentDescription = null,
+                    tint = colors.secondary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "使用引导",
+                    style = rowTitleStyle,
+                    color = colors.ink,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = CadenceLineIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.tertiary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            CardDivider(startIndent = 50.dp)
+            val logInteraction = remember { MutableInteractionSource() }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = logInteraction,
+                        indication = null,
+                    ) {
+                        haptics.tick()
+                        onRequestUsageLog()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = CadenceLineIcons.Note,
+                    contentDescription = null,
+                    tint = colors.secondary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "使用日志",
+                    style = rowTitleStyle,
+                    color = colors.ink,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "查看",
+                    style = rowValueStyle,
+                    color = colors.secondary,
                 )
             }
             CardDivider(startIndent = 50.dp)
@@ -312,7 +407,7 @@ fun DiagnosticsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "系统服务",
+                    text = "支持状态",
                     style = rowTitleStyle,
                     color = colors.ink,
                     modifier = Modifier.weight(1f),
@@ -324,7 +419,7 @@ fun DiagnosticsScreen(
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    text = if (serviceReady) "正常" else "不可用",
+                    text = if (serviceReady) "已支持" else "暂不支持",
                     style = rowValueStyle.copy(fontWeight = FontWeight.SemiBold),
                     color = if (serviceReady) colors.success else colors.danger,
                 )
@@ -397,6 +492,197 @@ private fun InfoRow(
     }
 }
 
+/** 使用日志弹窗：查看、复制与清空本机诊断日志（作为兄弟浮层渲染）。 */
+@Composable
+fun UsageLogDialog(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalLinenColors.current
+    val typography = LocalLinenTypography.current
+    val haptics = LocalLinenHaptics.current
+    val context = LocalContext.current
+    val logScroll = rememberScrollState()
+    val logShape = remember { ContinuousRoundedCornerShape(14.dp) }
+    var logText by remember { mutableStateOf("") }
+    var eventCount by remember { mutableStateOf(0) }
+    var clearArmed by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf("") }
+    var feedbackIsError by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            val exported = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(AppLog.exportJson(context).toByteArray(Charsets.UTF_8))
+                    true
+                } ?: false
+            }.getOrDefault(false)
+            feedbackIsError = !exported
+            feedback = if (exported) "已导出日志文件" else "导出失败，请重试"
+            if (exported) haptics.confirm() else haptics.reject()
+        }
+    }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            clearArmed = false
+            feedback = ""
+            logText = AppLog.snapshot().ifBlank { "暂无日志" }
+            eventCount = AppLog.entryCount()
+        }
+    }
+    // 打开或刷新后滚到最新一条
+    LaunchedEffect(visible, logText) {
+        if (!visible) return@LaunchedEffect
+        snapshotFlow { logScroll.maxValue }
+            .filter { it > 0 }
+            .firstOrNull()
+        logScroll.scrollTo(logScroll.maxValue)
+    }
+    LaunchedEffect(feedback) {
+        if (feedback.isNotEmpty()) {
+            delay(2200L)
+            feedback = ""
+        }
+    }
+
+    LinenModalDialog(
+        visible = visible,
+        onDismissRequest = onDismiss,
+        title = "使用日志",
+        dismissButton = {
+            HzDialogButton(
+                text = if (clearArmed) "确认清空" else "清空日志",
+                primary = false,
+                onClick = {
+                    if (!clearArmed) {
+                        clearArmed = true
+                        haptics.tick()
+                    } else {
+                        AppLog.clear()
+                        clearArmed = false
+                        logText = AppLog.snapshot().ifBlank { "暂无日志" }
+                        eventCount = AppLog.entryCount()
+                        feedbackIsError = false
+                        feedback = "日志已清空"
+                        haptics.confirm()
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            )
+        },
+        confirmButton = {
+            HzDialogButton(
+                text = "复制全部",
+                primary = true,
+                onClick = {
+                    val text = AppLog.snapshot().ifBlank { "暂无日志" }
+                    val copied = runCatching {
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("帧律使用日志", text))
+                        clipboard != null
+                    }.getOrDefault(false)
+                    if (copied) {
+                        feedbackIsError = false
+                        feedback = "已复制全部日志（${text.length} 字）"
+                        haptics.confirm()
+                    } else {
+                        feedbackIsError = true
+                        feedback = "复制失败，请长按日志手动复制"
+                        haptics.reject()
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            )
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "仅存在手机本地，不会上传；遇到问题时可复制或导出发送。",
+                style = typography.caption.copy(
+                    fontFamily = DisplayFontFamily,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Normal,
+                ),
+                color = colors.secondary,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = feedback.ifEmpty { "共 $eventCount 条记录" },
+                    style = typography.caption.copy(
+                        fontFamily = DisplayFontFamily,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = if (feedback.isEmpty()) FontWeight.Normal else FontWeight.SemiBold,
+                    ),
+                    color = when {
+                        feedback.isEmpty() -> colors.secondary
+                        feedbackIsError -> colors.danger
+                        else -> colors.success
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                HzPill(
+                    text = "导出文件",
+                    containerColor = colors.cobaltSoft,
+                    contentColor = colors.cobalt,
+                    onClick = {
+                        haptics.tick()
+                        runCatching {
+                            exportLauncher.launch(
+                                "framely-log-${LocalDateTime.now().format(
+                                    DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US),
+                                )}.json",
+                            )
+                        }.onFailure {
+                            feedbackIsError = true
+                            feedback = "无法打开文件保存界面"
+                        }
+                    },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .clip(logShape)
+                    .background(colors.paper)
+                    .border(1.dp, colors.hairline, logShape),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(logScroll)
+                        .padding(12.dp),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = logText.ifBlank { "暂无日志" },
+                            style = typography.caption.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            color = colors.ink,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** 恢复默认二次确认弹窗（复用 LinenModalDialog，作为兄弟浮层渲染）。 */
 @Composable
 fun RestoreDefaultDialog(
@@ -432,7 +718,7 @@ fun RestoreDefaultDialog(
         },
     ) {
         Text(
-            text = "此操作将解除全局刷新率锁定、回到系统「自动」档位并停止后台保活，不会清除你的应用单独设置与其他偏好设置。",
+            text = "会将全局刷新率恢复为「自动」，不会清除各应用的单独设置和其他偏好。",
             style = typography.rowSub.copy(
                 fontFamily = DisplayFontFamily,
                 fontSize = 13.sp,
@@ -481,9 +767,9 @@ fun RefreshSelfTestDialog(
                 delay(140L)
             }
             resultText = if (allPass) {
-                "检测通过：${parts.joinToString("、")}"
+                "测试通过：${parts.joinToString("、")}"
             } else {
-                "检测未通过：${parts.joinToString("、")}"
+                "部分未达标：${parts.joinToString("、")}"
             }
             if (allPass) haptics.confirm() else haptics.reject()
         } finally {
@@ -498,10 +784,10 @@ fun RefreshSelfTestDialog(
     LinenModalDialog(
         visible = visible,
         onDismissRequest = onDismiss,
-        title = "屏幕刷新率实时自检",
+        title = "刷新率测试",
         confirmButton = {
             HzDialogButton(
-                text = if (testing) "取消检测" else "完成检测",
+                text = if (testing) "取消" else "完成",
                 primary = true,
                 onClick = onDismiss,
                 modifier = Modifier.weight(1f),
@@ -510,7 +796,7 @@ fun RefreshSelfTestDialog(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = "依次检测 120Hz / 144Hz / 60Hz，并读取当前屏幕的实际刷新率：",
+                text = "依次测试 120Hz、144Hz 和 60Hz，确认当前屏幕的实际刷新率：",
                 style = typography.rowSub.copy(
                     fontFamily = displayFont,
                     fontSize = 13.sp,
@@ -534,7 +820,7 @@ fun RefreshSelfTestDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "当前测得刷新率",
+                    text = "当前实测",
                     style = typography.rowSub.copy(
                         fontFamily = displayFont,
                         fontSize = 14.sp,
@@ -557,7 +843,7 @@ fun RefreshSelfTestDialog(
             if (testing) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "正在检测，请稍候…",
+                    text = "测试中，请稍候…",
                     style = typography.caption.copy(
                         fontFamily = displayFont,
                         fontSize = 12.sp,

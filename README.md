@@ -16,13 +16,14 @@
 
 ## 功能特性
 
-- **全局刷新率锁定**：支持 120Hz 日常 / 144Hz 极速双主档，以及 自动 / 90Hz / 60Hz 快捷切换。
-- **三种锁定方式**：温和（低耗兼容）、标准（均衡稳帧）、强力（持续覆写，防止应用强制降帧）。
-- **按应用刷新率**：为单个应用设置 `同首页 / 自动 / 60 / 90 / 120 / 144Hz`；开启无障碍服务后可在切换应用时自动生效。
+- **全局刷新率锁定（零通知、零后台）**：支持 120Hz 日常 / 144Hz 极速双主档及 自动 / 90Hz / 60Hz 快捷切换；通过无令牌持久投票写入系统层，无需常驻通知或后台保活，清理后台甚至强停进程后依然生效。
+- **防止静止降频开关**：默认抑制静止画面动态回落，可在设置页关闭以兼顾 LTPO 省电。
+- **按应用刷新率**：为单个应用设置 `同首页 / 自动 / 60 / 90 / 120 / 144Hz`；开启系统辅助开关后可在切换应用时自动生效。
 - **推荐档位**：内置常见视频、社交、游戏应用的掉帧提示与推荐档位，支持单个「一键采用」与「一键应用推荐 + 撤销」。
-- **实时遥测**：首页展示当前实际刷新率、渲染帧率、分辨率、帧稳占比与实时波形图。
-- **刷新率自检**：依次检测 120 / 144 / 60Hz 并读取实际屏幕刷新率，检测完成后自动恢复原档位。
-- **系统集成**：快捷设置磁贴、常驻通知、省电模式自动暂停与恢复、开机自动恢复、最近任务隐藏。
+- **使用引导与本地日志**：首次启动提供 3 步极简引导（设置页可随时重看）；支持本机环形事件日志查看、复制与导出 JSON 文件。
+- **实时遥测**：首页展示当前实际刷新率、渲染帧率、分辨率、帧稳占比与实时波形图（仅前台被动采样）。
+- **刷新率测试**：依次测试 120 / 144 / 60Hz 并读取实际屏幕刷新率，测试完成后自动恢复原档位。
+- **系统集成**：控制中心快捷开关、可选常驻通知、省电模式自动暂停与恢复、开机自动恢复、最近任务隐藏。
 - **四套主题**：雾紫 / 黑白 × 浅色 / 深色，支持 `自动（跟随系统）/ 浅色 / 深色` 三档模式；配色与模式偏好均本地持久化。
 - **原生质感**：LinenUI 连续圆角、实时毛玻璃底栏、物理弹簧动效、语义触感反馈（`TICK / SEGMENT / CLICK / CONFIRM / REJECT`）。
 
@@ -41,7 +42,7 @@
 ## 构建与安装
 
 ```powershell
-# 运行 18 个测试类 / 152 项单元测试
+# 运行 22 个测试类 / 160 项单元测试
 .\gradlew.bat :app:testDebugUnitTest
 
 # 构建 Debug APK
@@ -56,13 +57,13 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 
 ## 使用说明
 
-1. **首页「帧律」**：点击 120Hz / 144Hz 主卡或底部三段胶囊切换全局刷新率；在「锁定方式」中选择温和 / 标准 / 强力。
+1. **首页「帧律」**：点击 120Hz / 144Hz 主卡或底部三段胶囊切换全局刷新率；设好即可退出，无需常驻通知或留后台。
 2. **应用刷新率**：
-   - 点击应用行展开抽屉，选择该应用的刷新率策略；
-   - 点击右上角 `?` 查看「同首页 / 自动 / 固定档位」说明；
-   - 需要自动切换时，开启系统无障碍服务「帧律 · 自动切换应用刷新率」；
+   - 点击应用行展开抽屉，选择该应用的刷新率档位；
+   - 点击右上角 `?` 查看选项与防误划说明；
+   - 需要自动切换时，开启系统辅助开关「帧律 · 自动切换应用刷新率」（建议在多任务中锁定帧律卡片避免划掉失效）；
    - 推荐标签（如「视频页易掉到 60Hz」）支持一键应用推荐档位。
-3. **设置**：管理功能开关、配色与外观模式、刷新率实时自检、恢复默认设置与设备信息。
+3. **设置**：管理防止静止降频、开机恢复、省电暂停、快捷开关、常驻通知、配色与外观模式，以及刷新率测试、使用引导、使用日志与恢复默认。
 
 ### 选项说明
 
@@ -79,8 +80,8 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 | `VIBRATE` | LinenUI 语义触感反馈 |
 | `RECEIVE_BOOT_COMPLETED` | 开机后恢复上次的锁帧设置 |
 | `QUERY_ALL_PACKAGES` | 读取已安装应用列表，用于按应用配置刷新率 |
-| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | 保持锁帧令牌存活的常驻服务 |
-| `POST_NOTIFICATIONS` | 显示可选的前台保活通知 |
+| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | 仅在开启「显示常驻通知」时用于快捷切档常驻通知（或极端系统回退场景） |
+| `POST_NOTIFICATIONS` | 显示可选的常驻快捷切换通知 |
 
 - 无障碍服务（`AppSwitchAccessibilityService`）仅监听窗口切换事件，不读取页面文本内容。
 - 本应用**未声明 `INTERNET` 权限**，无任何网络请求与数据上传。
@@ -94,17 +95,19 @@ app/src/main/java/com/framely/android/
 │   ├── FindX10Profile.kt        # 档位/策略定义与推荐应用列表
 │   ├── OplusScreenModeBridge.kt # ColorOS oplusscreenmode 零权限 Binder 桥
 │   ├── HzOrchestrator.kt        # 三层高可用锁帧编排与自愈
-│   ├── LiveRefreshMonitor.kt    # 刷新率与帧率遥测
-│   └── HzPrefsStore.kt          # 偏好持久化（含外观配色/模式）
-├── service/                     # 快捷磁贴、常驻保活、开机恢复、无障碍监听
+│   ├── AppLog.kt                # 本机环形诊断日志与 JSON 导出
+│   ├── LiveRefreshMonitor.kt    # 被动 FrameMetrics 刷新率与帧率遥测
+│   └── HzPrefsStore.kt          # 偏好持久化（含外观配色/模式与引导状态）
+├── service/                     # 快捷开关、可选常驻通知、开机恢复、按应用切换
 └── ui/
-    ├── DashboardScreen.kt       # 首页（遥测 Hero、波形图、档位托盘、策略卡）
+    ├── DashboardScreen.kt       # 首页（遥测 Hero、波形图、档位托盘、按应用入口）
     ├── PerAppScreen.kt          # 应用刷新率（吸顶筛选、手风琴列表、批量推荐）
-    ├── DiagnosticsScreen.kt     # 设置（开关、外观、自检与维护、设备信息）
-    ├── HzPrototypeChrome.kt     # 标题栏、状态胶囊、弹窗按钮等原型组件
+    ├── DiagnosticsScreen.kt     # 设置（功能开关、外观、测试/日志/引导、设备信息）
+    ├── OnboardingDialog.kt      # 3 步滑动式初始使用引导
+    ├── HzPrototypeChrome.kt     # 标题栏、状态胶囊、弹窗按钮等组件
     ├── TabPagerPageTransition.kt
     ├── components/ / theme/ / motion/ / haptics/ / navigation/  # LinenUI 套件
-app/src/test/java/com/framely/android/ui/   # 18 份纯 JVM 回归单测
+app/src/test/java/com/framely/android/        # 22 份纯 JVM 单元测试（160 项）
 docs/screenshots/                             # 真机截图
 licenses/                                     # OFL 字体许可
 ```

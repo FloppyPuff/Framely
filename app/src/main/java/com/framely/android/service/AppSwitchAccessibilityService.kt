@@ -2,6 +2,7 @@ package com.framely.android.service
 
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
+import com.framely.android.core.AppLog
 import com.framely.android.core.HzOrchestrator
 import com.framely.android.core.HzPrefsStore
 
@@ -18,6 +19,7 @@ class AppSwitchAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         HzPrefsStore.init(applicationContext)
         isRunning = true
+        AppLog.i("A11y", "无障碍服务已连接")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -29,6 +31,7 @@ class AppSwitchAccessibilityService : AccessibilityService() {
         lastPackage = pkg
         val rules = HzPrefsStore.state.value.perAppRules
         val matchedTier = rules[pkg]
+        AppLog.i("A11y", "前台切换: $pkg → ${matchedTier?.label ?: "跟随全局"}")
         if (matchedTier != null) {
             HzOrchestrator.applyForegroundOverride(applicationContext, pkg, matchedTier)
         } else {
@@ -40,6 +43,7 @@ class AppSwitchAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         isRunning = false
+        AppLog.i("A11y", "无障碍服务已断开")
         HzOrchestrator.applyForegroundOverride(applicationContext, null, null)
         super.onDestroy()
     }
@@ -49,9 +53,15 @@ class AppSwitchAccessibilityService : AccessibilityService() {
         var isRunning: Boolean = false
             private set
 
-        private val IGNORED_OVERLAY_PACKAGES = setOf(
+        internal val IGNORED_OVERLAY_PACKAGES = setOf(
             "com.android.systemui",
             "com.oplus.screenshot",
+            "com.oplus.safecenter",
+            "com.oplus.exsystemservice",
+            "com.oplus.notificationmanager",
+            "com.oplus.keyboard",
+            "com.coloros.smartsidebar",
+            "com.coloros.floatassistant",
             "com.sohu.inputmethod.sogouoem",
             "com.baidu.input_oppo",
             "com.google.android.inputmethod.latin",

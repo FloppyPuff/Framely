@@ -22,33 +22,30 @@ enum class LockStrategy(
     val priority: Int,
     val title: String,
     val shortTag: String,
-    val requiresTokenService: Boolean,
+    val suppressAdfr: Boolean,
 ) {
-    FRIENDLY_70(
-        code = "friendly_70",
-        priority = 70,
-        title = "温和",
-        shortTag = "低耗兼容",
-        requiresTokenService = false,
-    ),
     STRONG_140(
         code = "strong_140",
         priority = 140,
-        title = "标准",
-        shortTag = "均衡稳帧",
-        requiresTokenService = true,
+        title = "允许静止降频",
+        shortTag = "动态节能",
+        suppressAdfr = false,
     ),
     ULTRA_150(
         code = "ultra_150",
         priority = 150,
-        title = "强力",
-        shortTag = "持续覆写",
-        requiresTokenService = true,
+        title = "防静止降频",
+        shortTag = "全局稳帧",
+        suppressAdfr = true,
     );
 
     companion object {
+        /**
+         * 默认启用防静止降频（150 + 140 + 70 三层无令牌持久锁）；
+         * 旧版持久化值为 `strong_140` 时保留关闭 ADFR 抑制，历史 `friendly_70` 自动迁移到默认防静止降频。
+         */
         fun fromCode(code: String?): LockStrategy =
-            entries.firstOrNull { it.code == code } ?: STRONG_140
+            if (code == STRONG_140.code) STRONG_140 else ULTRA_150
     }
 }
 
@@ -82,14 +79,14 @@ object FindX10Profile {
         CuratedAppHint("com.tencent.qqlive", "视频页易掉到 60Hz", RateTier.HZ_120),
         CuratedAppHint("com.qiyi.video", "视频页易掉到 60Hz", RateTier.HZ_120),
         CuratedAppHint("com.oplus.camera", "建议用自动避免取景卡顿", RateTier.AUTO),
-        CuratedAppHint("com.tencent.tmgp.sgame", "支持高帧率竞技模式", RateTier.HZ_144),
-        CuratedAppHint("com.tencent.tmgp.pubgmhd", "支持高帧率竞技模式", RateTier.HZ_144),
-        CuratedAppHint("com.tencent.tmgp.dfm", "支持高帧率竞技模式", RateTier.HZ_144),
-        CuratedAppHint("com.tencent.lolm", "支持高帧率竞技模式", RateTier.HZ_144),
-        CuratedAppHint("com.tencent.tmgp.cf", "支持高帧率竞技模式", RateTier.HZ_144),
-        CuratedAppHint("com.tencent.tmgp.cod", "支持高帧率竞技模式", RateTier.HZ_144),
-        CuratedAppHint("com.tencent.jkchess", "棋类游戏建议锁定高帧", RateTier.HZ_144),
-        CuratedAppHint("com.miHoYo.Yuanshen", "大型 3D 负载较高", RateTier.HZ_120),
-        CuratedAppHint("com.miHoYo.hkrpg", "大型 3D 负载较高", RateTier.HZ_120),
+        CuratedAppHint("com.tencent.tmgp.sgame", "支持高帧率，推荐 144Hz", RateTier.HZ_144),
+        CuratedAppHint("com.tencent.tmgp.pubgmhd", "支持高帧率，推荐 144Hz", RateTier.HZ_144),
+        CuratedAppHint("com.tencent.tmgp.dfm", "支持高帧率，推荐 144Hz", RateTier.HZ_144),
+        CuratedAppHint("com.tencent.lolm", "支持高帧率，推荐 144Hz", RateTier.HZ_144),
+        CuratedAppHint("com.tencent.tmgp.cf", "支持高帧率，推荐 144Hz", RateTier.HZ_144),
+        CuratedAppHint("com.tencent.tmgp.cod", "支持高帧率，推荐 144Hz", RateTier.HZ_144),
+        CuratedAppHint("com.tencent.jkchess", "建议锁定高帧更顺滑", RateTier.HZ_144),
+        CuratedAppHint("com.miHoYo.Yuanshen", "画质负载高，建议 120Hz 更稳", RateTier.HZ_120),
+        CuratedAppHint("com.miHoYo.hkrpg", "画质负载高，建议 120Hz 更稳", RateTier.HZ_120),
     ).associateBy { it.packageName }
 }

@@ -25,11 +25,11 @@ class HzTileService : TileService() {
         val tile = qsTile ?: return
         val state = HzPrefsStore.state.value
         val activeRate = state.effectiveTargetRate
-        tile.label = if (activeRate == RateTier.AUTO) "帧律" else "锁 ${activeRate.shortLabel}"
+        tile.label = if (activeRate == RateTier.AUTO) "帧律" else "帧律 ${activeRate.shortLabel}"
         tile.subtitle = when {
-            state.pausedByPowerSave -> "省电已暂停 · 点击切换"
-            activeRate == RateTier.AUTO -> "自动调节"
-            else -> "${state.strategy.title} · 点击切换"
+            state.pausedByPowerSave -> "省电已暂停"
+            activeRate == RateTier.AUTO -> "自动"
+            else -> "点按切换"
         }
         tile.state = if (activeRate == RateTier.AUTO || state.pausedByPowerSave) {
             Tile.STATE_INACTIVE

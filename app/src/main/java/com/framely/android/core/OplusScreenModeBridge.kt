@@ -81,9 +81,10 @@ object OplusScreenModeBridge {
     }
 
     /**
-     * Priority 70 (token-bound fallback): requestRefreshRateWithToken(boolean open, int rateId, IBinder token) -> boolean
+     * Priority 70 (token-bound or tokenless): requestRefreshRateWithToken(boolean open, int rateId, IBinder? token) -> boolean
+     * Passing `token = null` registers a persistent vote without binding a DeathRecipient.
      */
-    fun requestFriendlyToken70(open: Boolean, rateId: Int, token: IBinder): CallResult {
+    fun requestFriendlyToken70(open: Boolean, rateId: Int, token: IBinder? = null): CallResult {
         val code = txCode("requestRefreshRateWithToken", FindX10Profile.FALLBACK_TX_REQUEST_RATE_TOKEN)
         return transactBool(
             method = "requestRefreshRateWithToken",
@@ -97,9 +98,11 @@ object OplusScreenModeBridge {
     }
 
     /**
-     * Priority 140 (Strong Lock): enterPSModeOnRateWithToken(boolean enter, int rateId, IBinder token) -> void
+     * Priority 140 (Strong Lock): enterPSModeOnRateWithToken(boolean enter, int rateId, IBinder? token) -> void
+     * Passing `token = null` skips DeathRecipient.relink in OplusRefreshRatePolicyImpl, so the 140 vote
+     * persists across process death with zero background service or notification.
      */
-    fun requestStrong140(enter: Boolean, rateId: Int, token: IBinder): CallResult {
+    fun requestStrong140(enter: Boolean, rateId: Int, token: IBinder? = null): CallResult {
         val code = txCode("enterPSModeOnRateWithToken", FindX10Profile.FALLBACK_TX_ENTER_PS_RATE_TOKEN)
         return transactVoid(
             method = "enterPSModeOnRateWithToken",
@@ -113,9 +116,10 @@ object OplusScreenModeBridge {
     }
 
     /**
-     * Priority 150 (Ultra-Strong Lock): requestNearFlashWithToken(boolean enter, int rateId, IBinder token) -> boolean
+     * Priority 150 (Ultra-Strong Lock): requestNearFlashWithToken(boolean enter, int rateId, IBinder? token) -> boolean
+     * Passing `token = null` skips DeathRecipient.relink in OplusRefreshRatePolicyImpl.
      */
-    fun requestUltra150(enter: Boolean, rateId: Int, token: IBinder): CallResult {
+    fun requestUltra150(enter: Boolean, rateId: Int, token: IBinder? = null): CallResult {
         val code = txCode("requestNearFlashWithToken", FindX10Profile.FALLBACK_TX_REQUEST_NEAR_FLASH_TOKEN)
         return transactBool(
             method = "requestNearFlashWithToken",
@@ -149,15 +153,14 @@ object OplusScreenModeBridge {
 
     /**
      * Releases every global lock channel cleanly so zero stale votes remain.
+     * Passing a non-null `token` also triggers DeathRecipient.unlinkDeath() on server-side slots 70/140.
      */
-    fun releaseAllGlobal(token: IBinder?): List<CallResult> {
+    fun releaseAllGlobal(token: IBinder? = null): List<CallResult> {
         val results = mutableListOf<CallResult>()
         results += requestFriendly70(open = false, rateId = 0)
-        if (token != null) {
-            results += requestFriendlyToken70(open = false, rateId = 0, token = token)
-            results += requestStrong140(enter = false, rateId = 0, token = token)
-            results += requestUltra150(enter = false, rateId = 0, token = token)
-        }
+        results += requestFriendlyToken70(open = false, rateId = 0, token = token)
+        results += requestStrong140(enter = false, rateId = 0, token = token)
+        results += requestUltra150(enter = false, rateId = 0, token = token)
         return results
     }
 
