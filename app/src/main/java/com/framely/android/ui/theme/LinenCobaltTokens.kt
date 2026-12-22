@@ -199,6 +199,8 @@ data class LinenCobaltColors(
     val warning: Color,
     val warningSoft: Color,
     val warningBorder: Color,
+    /** 警告实色底上的前景色（浅色白字、深色深墨，保证 ≥4.5:1） */
+    val onWarning: Color,
     // 兼容既有按钮与底栏引用（全部严格收口为零阴影纯平色）
     val primaryGradientTop: Color,
     val primaryGradientBottom: Color,
@@ -393,14 +395,17 @@ private fun buildLinenPalette(
     cobaltFillOverride: Color? = null,
     onCobaltOverride: Color? = null,
 ): LinenCobaltColors {
-    val danger = if (isDark) Color(0xFFFF7E8A) else Color(0xFFD93848)
+    // 语义色按 WCAG AA 校准：浅色模式下加深，保证在 card/paper/well 及同色系浅底上 ≥ 4.5:1
+    val danger = if (isDark) Color(0xFFFF7E8A) else Color(0xFFC22C3B)
     val dangerSoft = dangerSoftOverride ?: if (isDark) Color(0xFF2E1D25) else Color(0xFFFCECEE)
     val dangerBorder = Color.Transparent
-    val success = if (isDark) Color(0xFF26C981) else Color(0xFF159A62)
+    val success = if (isDark) Color(0xFF26C981) else Color(0xFF096641)
     val successSoft = success.copy(alpha = if (isDark) 0.15f else 0.12f)
-    val warning = if (isDark) Color(0xFFF59E31) else Color(0xFFDF6B08)
+    val warning = if (isDark) Color(0xFFF59E31) else Color(0xFF98430A)
     val warningSoft = if (isDark) Color(0xFF261E16) else Color(0xFFFBF2EA)
-    val switchOffThumb = if (isDark) inkSecondary else Color.White
+    val onWarning = if (isDark) Color(0xFF12101F) else Color(0xFFFFFFFF)
+    // 关闭态开关滑块统一使用次要墨色，保证与浅色轨道对比度 ≥ 3:1
+    val switchOffThumb = inkSecondary
     val tabCapsuleRim = accent.copy(alpha = 0.18f)
 
     return LinenCobaltColors(
@@ -434,7 +439,8 @@ private fun buildLinenPalette(
         successBorder = success.copy(alpha = 0.20f),
         warning = warning,
         warningSoft = warningSoft,
-        warningBorder = warning.copy(alpha = 0.34f),
+        warningBorder = warning.copy(alpha = if (isDark) 0.44f else 0.42f),
+        onWarning = onWarning,
         primaryGradientTop = accent,
         primaryGradientBottom = accent,
         primaryRimTop = Color.Transparent,
@@ -530,8 +536,8 @@ val SoftBentoLightColors: LinenCobaltColors = buildLinenPalette(
     cardDivider = Color(0x111C1A28),
     borderControl = Color(0x1F1C1A28),
     inkPrimary = Color(0xFF1C1A28),
-    inkSecondary = Color(0xFF6B687C),
-    inkMuted = Color(0xFF9592A6),
+    inkSecondary = Color(0xFF5F5C70),
+    inkMuted = Color(0xFF666379),
     accent = Color(0xFF6454E8),
     onAccent = Color(0xFFFFFFFF),
     accentTint = Color(0x1A6454E8),
@@ -540,7 +546,7 @@ val SoftBentoLightColors: LinenCobaltColors = buildLinenPalette(
     invertedInk = Color(0xFFFFFFFF),
     dockSurface = Color(0xFFFFFFFF),
     tabSelectedFg = Color(0xFF1C1A28),
-    tabDockBorder = Color(0x1A1C1A28),
+    tabDockBorder = Color(0x151C1A28),
     tabDockSelectedTop = Color(0xFFFFFFFF),
     tabDockSelectedBottom = Color(0xFFFFFFFF),
     tabDockSelectedRim = Color.White.copy(alpha = 0.16f),
@@ -586,7 +592,7 @@ val SoftBentoDarkColors: LinenCobaltColors = buildLinenPalette(
     borderControl = Color(0x24FFFFFF),
     inkPrimary = Color(0xFFF4F3FA),
     inkSecondary = Color(0xFF9B98AE),
-    inkMuted = Color(0xFF6C697F),
+    inkMuted = Color(0xFF8F8CA3),
     accent = Color(0xFF9688FF),
     onAccent = Color(0xFF12101F),
     accentTint = Color(0x269688FF),
@@ -646,8 +652,8 @@ val PureMonoLightColors: LinenCobaltColors = buildLinenPalette(
     cardDivider = Color(0x1418181B),
     borderControl = Color(0x2618181B),
     inkPrimary = Color(0xFF18181B),
-    inkSecondary = Color(0xFF666670),
-    inkMuted = Color(0xFF93939E),
+    inkSecondary = Color(0xFF5F5F69),
+    inkMuted = Color(0xFF63636D),
     accent = Color(0xFF18181B),
     onAccent = Color(0xFFFFFFFF),
     accentTint = Color(0x1418181B),
@@ -656,7 +662,7 @@ val PureMonoLightColors: LinenCobaltColors = buildLinenPalette(
     invertedInk = Color(0xFFFFFFFF),
     dockSurface = Color(0xFFFFFFFF),
     tabSelectedFg = Color(0xFF18181B),
-    tabDockBorder = Color(0xFFE2E8F0),
+    tabDockBorder = Color(0x1718181B),
     tabDockSelectedTop = Color(0xFFFFFFFF),
     tabDockSelectedBottom = Color(0xFFFFFFFF),
     tabDockSelectedRim = Color.White.copy(alpha = 0.16f),
@@ -702,7 +708,7 @@ val PureMonoDarkColors: LinenCobaltColors = buildLinenPalette(
     borderControl = Color(0x29FFFFFF),
     inkPrimary = Color(0xFFF4F4F6),
     inkSecondary = Color(0xFF9B9BA6),
-    inkMuted = Color(0xFF6C6C76),
+    inkMuted = Color(0xFF8F8F9A),
     accent = Color(0xFFE4E4E7),
     onAccent = Color(0xFF121215),
     accentTint = Color(0x21E4E4E7),
@@ -759,8 +765,8 @@ val ChristmasLightColors: LinenCobaltColors = buildLinenPalette(
     cardDivider = Color(0xFFECE6DC),
     borderControl = Color(0xFFE0D8CC),
     inkPrimary = Color(0xFF1A1614),
-    inkSecondary = Color(0xFF7D746D),
-    inkMuted = Color(0xFF8C827A),
+    inkSecondary = Color(0xFF695F58),
+    inkMuted = Color(0xFF6F665F),
     accent = Color(0xFFC03A4B),
     onAccent = Color(0xFFFFFFFF),
     accentTint = Color(0xFFFCEEEF),
@@ -815,7 +821,7 @@ val ChristmasDarkColors: LinenCobaltColors = buildLinenPalette(
     borderControl = Color.White.copy(alpha = 0.09f),
     inkPrimary = Color(0xFFF4F1EC),
     inkSecondary = Color(0xFF93A19B),
-    inkMuted = Color(0xFF7B8A84),
+    inkMuted = Color(0xFF8B9A94),
     accent = Color(0xFFEA7180),
     onAccent = Color(0xFF170F11),
     accentTint = Color(0xFF2E1B20),

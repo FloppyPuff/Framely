@@ -77,14 +77,5 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
-
-        <!-- 系统省电模式变化：即使保活服务未运行也能暂停/恢复锁帧 -->
-        <receiver
-            android:name=".service.PowerSaveStateReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.os.action.POWER_SAVE_MODE_CHANGED" />
-            </intent-filter>
-        </receiver>
     </application>
 </manifest>

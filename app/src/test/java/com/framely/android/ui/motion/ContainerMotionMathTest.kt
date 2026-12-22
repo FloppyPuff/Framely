@@ -140,15 +140,16 @@ class ContainerMotionMathTest {
                 0.00001f,
             )
         }
-        // 收起弹簧同样严格零过冲
+        // 收起弹簧同样严格零过冲（同时要求峰值确实到达目标，避免 NaN/0 假通过）
         listOf(elegant, smooth, snappy).forEach { profile ->
+            val peak = analyticSpringPeak(
+                stiffness = profile.closeSpring.stiffness,
+                dampingRatio = profile.closeSpring.dampingRatio,
+                initialVelocity = 0f,
+            )
             assertTrue(
-                "closeSpring must not overshoot for ${profile.preset}",
-                analyticSpringPeak(
-                    stiffness = profile.closeSpring.stiffness,
-                    dampingRatio = profile.closeSpring.dampingRatio,
-                    initialVelocity = 0f,
-                ) <= 1.005f,
+                "closeSpring must settle without overshoot for ${profile.preset} (peak=$peak)",
+                peak in 0.999f..1.005f,
             )
         }
 
@@ -158,15 +159,19 @@ class ContainerMotionMathTest {
             assertTrue("v0 must be positive", v0 > 0f)
             assertTrue("v0² < stiffness must hold", v0 * v0 < profile.boundsSpring.stiffness)
             assertTrue("v0 < sqrt(stiffness) must hold", v0 < kotlin.math.sqrt(profile.boundsSpring.stiffness))
+            val peak = analyticSpringPeak(
+                stiffness = profile.boundsSpring.stiffness,
+                dampingRatio = profile.boundsSpring.dampingRatio,
+                initialVelocity = v0,
+            )
             assertTrue(
-                "spring must not overshoot",
-                analyticSpringPeak(
-                    stiffness = profile.boundsSpring.stiffness,
-                    dampingRatio = profile.boundsSpring.dampingRatio,
-                    initialVelocity = v0,
-                ) <= 1.005f,
+                "spring must not overshoot (peak=$peak)",
+                peak in 0.999f..1.005f,
             )
         }
+        // 哨兵：欠阻尼弹簧必须显示明显过冲，确保峰值辅助函数不会静默返回 0
+        val sentinelPeak = analyticSpringPeak(stiffness = 100f, dampingRatio = 0.68f, initialVelocity = 0f)
+        assertTrue("underdamped sentinel must overshoot, peak=$sentinelPeak", sentinelPeak > 1.03f)
         assertEquals(0f, reduced.openInitialVelocity, 0.0001f)
 
         // 周期 SNAPPY < SMOOTH < ELEGANT，对应刚度 SNAPPY > SMOOTH > ELEGANT
@@ -1665,21 +1670,39 @@ class ContainerMotionMathTest {
         assertEquals(-2.2f, ContainerMotionTokens.computePredictiveReleaseVelocity(12.0f), 0.001f)
     }
 
-    /** 近临界阻尼弹簧解析轨迹峰值（含初速度），用于零过冲校核 */
+    /**
+     * 弹簧解析轨迹峰值（含初速度），用于零过冲校核。
+     * 按阻尼比分三段处理，临界阻尼不会再出现 omegaD = 0 导致 NaN 假通过。
+     */
     private fun analyticSpringPeak(stiffness: Float, dampingRatio: Float, initialVelocity: Float): Float {
         val omega = kotlin.math.sqrt(stiffness)
         val zeta = dampingRatio
-        val omegaD = omega * kotlin.math.sqrt(1f - zeta * zeta)
+        val v0 = initialVelocity
         var peak = 0f
         val steps = 4000
-        val dt = 2f / steps
+        val dt = 3f / steps
         for (i in 0..steps) {
             val t = i * dt
-            val decay = kotlin.math.exp(-zeta * omega * t)
-            val x = 1f - decay * (
-                kotlin.math.cos(omegaD * t) +
-                    ((zeta * omega - initialVelocity) / omegaD) * kotlin.math.sin(omegaD * t)
-                )
+            val x = when {
+                kotlin.math.abs(zeta - 1f) < 1e-4f ->
+                    1f - kotlin.math.exp(-omega * t) * (1f + (omega - v0) * t)
+
+                zeta < 1f -> {
+                    val omegaD = omega * kotlin.math.sqrt(1f - zeta * zeta)
+                    1f - kotlin.math.exp(-zeta * omega * t) * (
+                        kotlin.math.cos(omegaD * t) +
+                            ((zeta * omega - v0) / omegaD) * kotlin.math.sin(omegaD * t)
+                        )
+                }
+
+                else -> {
+                    val omegaD = omega * kotlin.math.sqrt(zeta * zeta - 1f)
+                    1f - kotlin.math.exp(-zeta * omega * t) * (
+                        kotlin.math.cosh(omegaD * t) +
+                            ((zeta * omega - v0) / omegaD) * kotlin.math.sinh(omegaD * t)
+                        )
+                }
+            }
             if (x > peak) peak = x
         }
         return peak

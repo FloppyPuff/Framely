@@ -86,7 +86,7 @@ class TabDockPaletteTest {
                 }
                 if (scheme == LinenColorScheme.PURE_MONO && !isDark) {
                     assertEquals(Color(0xFFFFFFFF), colors.tabBarSurfaceTop)
-                    assertEquals(Color(0xFFE2E8F0), colors.tabDockBorder)
+                    assertEquals(Color(0x1718181B), colors.tabDockBorder)
                 }
             }
         }

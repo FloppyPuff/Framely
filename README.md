@@ -42,18 +42,48 @@
 ## 构建与安装
 
 ```powershell
-# 运行 22 个测试类 / 160 项单元测试
+# 运行 23 个测试类 / 161 项单元测试
 .\gradlew.bat :app:testDebugUnitTest
 
 # 构建 Debug APK
 .\gradlew.bat :app:assembleDebug
 
+# 构建 R8 Release APK（存在 keystore.properties 时自动使用发布密钥签名）
+.\gradlew.bat :app:assembleRelease
+
 # 输出路径
-# app\build\outputs\apk\debug\app-debug.apk
+# Debug:   app\build\outputs\apk\debug\app-debug.apk
+# Release: app\build\outputs\apk\release\app-release.apk
 
 # 安装到已连接设备
-adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb install -r app\build\outputs\apk\release\app-release.apk
 ```
+
+### 发布签名
+
+- 从 `v1.0.12` 起，Release 使用独立发布密钥签名。签名配置读取仓库根目录的 `keystore.properties`（已被 `.gitignore` 忽略，**严禁提交到仓库**）：
+
+  ```properties
+  storeFile=C:/Users/you/.android/framely-release.keystore
+  storePassword=...
+  keyAlias=framely
+  keyPassword=...
+  ```
+
+- 若缺少 `keystore.properties`，`assembleRelease` 仍会执行 R8 压缩与资源优化，但输出为未签名的 `app-release-unsigned.apk`，仅用于本地验证。
+- 发布前校验签名与哈希：
+
+  ```powershell
+  $bt = "$env:ANDROID_HOME\build-tools\37.0.0"
+  & "$bt\apksigner.bat" verify --verbose --print-certs app\build\outputs\apk\release\app-release.apk
+  Get-FileHash app\build\outputs\apk\release\app-release.apk -Algorithm SHA256
+  ```
+
+- **签名变更提示**：`v1.0.0–v1.0.11` 使用调试密钥签名；从 `v1.0.12` 起切换为独立发布密钥，已安装旧测试签名版的设备需要先卸载旧版再安装新版（卸载前建议在首页点回「自动」，避免无令牌持久锁残留到关机重启）。
+
+### 持续集成
+
+推送到 `main` 或提交 Pull Request 时，GitHub Actions 会自动运行全部单元测试与 Debug 构建（[.github/workflows/android-ci.yml](.github/workflows/android-ci.yml)）。
 
 ## 使用说明
 
@@ -107,15 +137,15 @@ app/src/main/java/com/framely/android/
     ├── HzPrototypeChrome.kt     # 标题栏、状态胶囊、弹窗按钮等组件
     ├── TabPagerPageTransition.kt
     ├── components/ / theme/ / motion/ / haptics/ / navigation/  # LinenUI 套件
-app/src/test/java/com/framely/android/        # 22 份纯 JVM 单元测试（160 项）
+app/src/test/java/com/framely/android/        # 23 份纯 JVM 单元测试（161 项）
 docs/screenshots/                             # 真机截图
 licenses/                                     # OFL 字体许可
 ```
 
 ## 设计与字体许可
 
-- 界面基于私有 **LinenUI** 套件：实时玻璃采样兄弟分层、连续圆角、三档物理弹簧、语义触感与四套配色 Token。
-- 内置展示字体 Space Grotesk 与 Google Sans Flex（均遵循 SIL Open Font License 1.1），许可文件见 [`licenses/`](licenses/)。
+- 界面基于自研 **LinenUI** 组件（随仓库以 MIT 许可提供）：实时玻璃采样兄弟分层、连续圆角、三档物理弹簧、语义触感与四套配色 Token。
+- 内置展示字体 Space Grotesk 与 Google Sans Flex（均遵循 SIL Open Font License 1.1），许可文件见 [`licenses/`](licenses/)，并随 APK 打包在 `app/src/main/assets/licenses/`。
 
 ## 免责声明
 

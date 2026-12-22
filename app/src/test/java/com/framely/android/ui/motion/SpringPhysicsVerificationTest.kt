@@ -70,9 +70,15 @@ class SpringPhysicsVerificationTest {
                     progress >= minProgress100,
                 )
                 val peak = analyticPeak(spring.stiffness, spring.dampingRatio, v0)
-                assertTrue("$preset spring must have zero overshoot (peak=$peak)", peak <= 1.002f)
+                assertTrue(
+                    "$preset spring must settle without overshoot (peak=$peak)",
+                    peak in 0.999f..1.002f,
+                )
             }
         }
+        // 哨兵：欠阻尼弹簧必须显示过冲，保证 analyticPeak 非恒零假通过
+        val sentinelPeak = analyticPeak(stiffness = 100f, dampingRatio = 0.68f, initialVelocity = 0f)
+        assertTrue("underdamped sentinel must overshoot (peak=$sentinelPeak)", sentinelPeak > 1.03f)
         assertTrue(CadenceMotion.responseToStiffness(0.285f) in 460f..520f)
         assertTrue(CadenceMotion.responseToStiffness(0.335f) in 340f..365f)
         val elegantExitPeriod = CadenceMotion.effectiveResponse(
@@ -219,23 +225,39 @@ class SpringPhysicsVerificationTest {
         val settleFrames120Hz: Float get() = settleSeconds * 120f
     }
 
-    /** 临界/欠阻尼解析峰值快速计算：用于零过冲断言 */
+    /** 弹簧峰值快速计算：按阻尼比分三段，临界阻尼不产生 NaN */
     private fun analyticPeak(stiffness: Float, dampingRatio: Float, initialVelocity: Float): Float {
         val omega = sqrt(stiffness)
         val zeta = dampingRatio
-        if (zeta >= 1f) {
-            // 临界阻尼 x(0)=0 -> 1: x(t)=1-(1+(omega-v0)t)e^{-omega t}
-            val b = omega - initialVelocity
-            if (b >= 0f) return 1f
-            val tPeak = -initialVelocity / (omega * b)
-            if (tPeak <= 0f) return 1f
-            return 1f - (1f + b * tPeak) * exp(-omega * tPeak)
+        val v0 = initialVelocity
+        var peak = 0f
+        val steps = 4000
+        val dt = 3f / steps
+        for (i in 0..steps) {
+            val t = i * dt
+            val x = when {
+                kotlin.math.abs(zeta - 1f) < 1e-4f ->
+                    1f - exp(-omega * t) * (1f + (omega - v0) * t)
+
+                zeta < 1f -> {
+                    val omegaD = omega * sqrt(1f - zeta * zeta)
+                    1f - exp(-zeta * omega * t) * (
+                        cos(omegaD * t) +
+                            ((zeta * omega - v0) / omegaD) * sin(omegaD * t)
+                        )
+                }
+
+                else -> {
+                    val omegaD = omega * sqrt(zeta * zeta - 1f)
+                    1f - exp(-zeta * omega * t) * (
+                        kotlin.math.cosh(omegaD * t) +
+                            ((zeta * omega - v0) / omegaD) * kotlin.math.sinh(omegaD * t)
+                        )
+                }
+            }
+            if (x > peak) peak = x
         }
-        val omegaD = omega * sqrt(1f - zeta * zeta)
-        val a = 1f
-        val bTerm = (initialVelocity + zeta * omega * a) / omegaD
-        val tPeak = kotlin.math.atan(bTerm / a) / omegaD
-        return 1f - exp(-zeta * omega * tPeak) * (a * cos(omegaD * tPeak) + bTerm * sin(omegaD * tPeak))
+        return peak
     }
 
     /**

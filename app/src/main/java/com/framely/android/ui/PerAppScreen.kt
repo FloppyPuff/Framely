@@ -16,6 +16,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -815,7 +817,9 @@ private fun PerAppAccordionCard(
                 )
                 Spacer(Modifier.height(11.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     PerAppTierOptions.forEach { (label, tier) ->
@@ -832,11 +836,11 @@ private fun PerAppAccordionCard(
                             }
                             selected && tier == RateTier.HZ_144 -> {
                                 bg = colors.warning
-                                fg = Color.White
+                                fg = colors.onWarning
                                 borderModifier = Modifier
                             }
                             selected -> {
-                                bg = colors.cobalt
+                                bg = colors.cobaltFill
                                 fg = colors.onCobalt
                                 borderModifier = Modifier
                             }
@@ -853,14 +857,16 @@ private fun PerAppAccordionCard(
                                 .clip(TierOptionShape)
                                 .background(bg)
                                 .then(borderModifier)
-                                .clickable(
+                                .selectable(
+                                    selected = selected,
                                     interactionSource = null,
                                     indication = pressIndication,
-                                    role = Role.Button,
-                                ) {
-                                    haptics.segmentTick()
-                                    onSelect(tier)
-                                },
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        haptics.segmentTick()
+                                        onSelect(tier)
+                                    },
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(

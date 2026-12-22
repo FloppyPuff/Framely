@@ -1,0 +1,8 @@
+# Normalize text line endings; keep scripts and binaries deterministic.
+* text=auto
+*.bat text eol=crlf
+gradlew text eol=lf
+*.apk binary
+*.png binary
+*.jpg binary
+*.ttf binary

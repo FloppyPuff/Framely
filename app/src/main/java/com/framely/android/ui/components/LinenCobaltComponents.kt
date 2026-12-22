@@ -39,6 +39,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.InteractionSource
@@ -1600,15 +1601,16 @@ fun LinenSwitchRow(
             .fillMaxWidth()
             .defaultMinSize(minHeight = minHeight)
             .linenPressHighlight(interactionSource)
-            .clickable(
+            .toggleable(
+                value = checked,
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Switch,
-            ) {
+            ) { next ->
                 if (hapticOnToggle) {
                     haptics.tick()
                 }
-                onCheckedChange(!checked)
+                onCheckedChange(next)
             }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
