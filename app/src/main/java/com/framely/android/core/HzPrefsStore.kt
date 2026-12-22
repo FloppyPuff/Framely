@@ -20,6 +20,7 @@ data class HzUiState(
     val perAppRules: Map<String, RateTier> = emptyMap(),
     val activeForegroundOverridePkg: String? = null,
     val activeForegroundOverrideRate: RateTier? = null,
+    val pausedByPowerSave: Boolean = false,
     val lastActionStatus: String = "已就绪",
     val lastActionOk: Boolean = true,
     val colorScheme: LinenColorScheme = LinenColorScheme.SOFT_BENTO,
@@ -39,6 +40,7 @@ object HzPrefsStore {
     private const val KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents"
     private const val KEY_SHOW_NOTIFICATION = "show_notification"
     private const val KEY_PER_APP_RULES = "per_app_rules"
+    private const val KEY_PAUSED_BY_POWER_SAVE = "paused_by_power_save"
     private const val KEY_COLOR_SCHEME = "linen_color_scheme"
     private const val KEY_THEME_MODE = "linen_theme_mode"
 
@@ -62,6 +64,7 @@ object HzPrefsStore {
         val tileCycle144 = prefs.getBoolean(KEY_TILE_CYCLE_144, true)
         val excludeFromRecents = prefs.getBoolean(KEY_EXCLUDE_FROM_RECENTS, true)
         val showNotification = prefs.getBoolean(KEY_SHOW_NOTIFICATION, false)
+        val pausedByPowerSave = prefs.getBoolean(KEY_PAUSED_BY_POWER_SAVE, false)
         val rulesRaw = prefs.getStringSet(KEY_PER_APP_RULES, emptySet()).orEmpty()
         val rules = linkedMapOf<String, RateTier>()
         for (entry in rulesRaw) {
@@ -87,6 +90,7 @@ object HzPrefsStore {
             excludeFromRecents = excludeFromRecents,
             showNotification = showNotification,
             perAppRules = rules,
+            pausedByPowerSave = pausedByPowerSave,
             colorScheme = colorScheme,
             themeMode = themeMode,
         )
@@ -125,6 +129,17 @@ object HzPrefsStore {
     fun setShowNotification(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SHOW_NOTIFICATION, enabled).apply()
         _state.update { it.copy(showNotification = enabled) }
+    }
+
+    /**
+     * 运行期省电暂停标记：写入偏好以便进程被回收后仍能据此恢复，
+     * 同时进入 [HzUiState] 让 Compose 直接观察。
+     */
+    fun updatePausedByPowerSave(paused: Boolean) {
+        if (::prefs.isInitialized) {
+            prefs.edit().putBoolean(KEY_PAUSED_BY_POWER_SAVE, paused).apply()
+        }
+        _state.update { it.copy(pausedByPowerSave = paused) }
     }
 
     fun setColorScheme(scheme: LinenColorScheme) {

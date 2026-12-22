@@ -4,8 +4,9 @@ import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
-import android.view.Choreographer
 import android.view.Display
+import android.view.FrameMetrics
+import android.view.Window
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,9 +22,13 @@ data class DisplayTelemetry(
 )
 
 /**
- * Monitors live physical refresh rate from DisplayManager and UI frame cadence via Choreographer.
+ * Monitors live physical refresh rate from DisplayManager and real presented-frame cadence via
+ * [Window.OnFrameMetricsAvailableListener].
+ *
+ * Frame metrics are strictly passive: the listener only reports frames that were actually drawn
+ * by this window, so an idle UI never schedules frames or keeps the display busy by itself.
  */
-class LiveRefreshMonitor(context: Context) {
+class LiveRefreshMonitor(context: Context, private val window: Window) {
     private val displayManager = context.getSystemService(DisplayManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -33,12 +38,32 @@ class LiveRefreshMonitor(context: Context) {
     private var started = false
     private var frameCount = 0
     private var windowStartNs = 0L
+    private var lastFrameNs = 0L
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = refreshSnapshot()
         override fun onDisplayRemoved(displayId: Int) = Unit
         override fun onDisplayChanged(displayId: Int) {
             if (displayId == Display.DEFAULT_DISPLAY) refreshSnapshot()
+        }
+    }
+
+    private val frameMetricsListener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+        if (!started) return@OnFrameMetricsAvailableListener
+        val vsyncNs = metrics.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP)
+        if (vsyncNs <= 0L) return@OnFrameMetricsAvailableListener
+        if (windowStartNs == 0L || vsyncNs - lastFrameNs > FRAME_GAP_RESET_NS) {
+            windowStartNs = vsyncNs
+            frameCount = 0
+        }
+        lastFrameNs = vsyncNs
+        frameCount++
+        val elapsedNs = vsyncNs - windowStartNs
+        if (elapsedNs >= FPS_WINDOW_NS) {
+            val fps = ((frameCount - 1) * 1_000_000_000.0 / elapsedNs).roundToInt()
+            frameCount = 1
+            windowStartNs = vsyncNs
+            _telemetry.value = snapshotDisplay(renderFps = fps)
         }
     }
 
@@ -50,46 +75,37 @@ class LiveRefreshMonitor(context: Context) {
         }
     }
 
-    private val frameCallback = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            if (!started) return
-            if (windowStartNs == 0L) {
-                windowStartNs = frameTimeNanos
-            }
-            frameCount++
-            val elapsedNs = frameTimeNanos - windowStartNs
-            if (elapsedNs >= 500_000_000L) {
-                val fps = (frameCount * 1_000_000_000.0 / elapsedNs).roundToInt()
-                frameCount = 0
-                windowStartNs = frameTimeNanos
-                val snap = snapshotDisplay(renderFps = fps)
-                _telemetry.value = snap
-            }
-            Choreographer.getInstance().postFrameCallback(this)
-        }
-    }
-
     fun start() {
         if (started) return
         started = true
         frameCount = 0
         windowStartNs = 0L
+        lastFrameNs = 0L
         displayManager.registerDisplayListener(displayListener, mainHandler)
+        window.addOnFrameMetricsAvailableListener(frameMetricsListener, mainHandler)
         refreshSnapshot()
         mainHandler.postDelayed(pollRunnable, 600L)
-        Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
     fun stop() {
         if (!started) return
         started = false
         displayManager.unregisterDisplayListener(displayListener)
+        runCatching { window.removeOnFrameMetricsAvailableListener(frameMetricsListener) }
         mainHandler.removeCallbacks(pollRunnable)
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
     }
 
     fun refreshSnapshot() {
-        _telemetry.value = snapshotDisplay(renderFps = _telemetry.value.renderFps)
+        val renderFps = if (lastFrameNs > 0L && System.nanoTime() - lastFrameNs <= FRAME_STALE_NS) {
+            _telemetry.value.renderFps
+        } else {
+            0
+        }
+        if (lastFrameNs > 0L && System.nanoTime() - lastFrameNs > FRAME_STALE_NS) {
+            windowStartNs = 0L
+            frameCount = 0
+        }
+        _telemetry.value = snapshotDisplay(renderFps = renderFps)
     }
 
     private fun snapshotDisplay(renderFps: Int = 0): DisplayTelemetry {
@@ -107,5 +123,11 @@ class LiveRefreshMonitor(context: Context) {
             modeId = mode.modeId,
             supportedModesSummary = modes,
         )
+    }
+
+    private companion object {
+        const val FPS_WINDOW_NS = 500_000_000L
+        const val FRAME_GAP_RESET_NS = 500_000_000L
+        const val FRAME_STALE_NS = 1_000_000_000L
     }
 }

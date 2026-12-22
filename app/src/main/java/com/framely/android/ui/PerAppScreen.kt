@@ -130,6 +130,7 @@ fun PerAppTopBar(
     a11yRunning: Boolean,
     onOpenAccessibility: () -> Unit,
     onShowHelp: () -> Unit,
+    pulseActive: Boolean = true,
 ) {
     val colors = LocalLinenColors.current
     val typography = LocalLinenTypography.current
@@ -143,6 +144,7 @@ fun PerAppTopBar(
                 containerColor = colors.successSoft,
                 contentColor = colors.success,
                 pulseDot = true,
+                pulseActive = pulseActive,
                 onClick = {
                     haptics.click()
                     onOpenAccessibility()

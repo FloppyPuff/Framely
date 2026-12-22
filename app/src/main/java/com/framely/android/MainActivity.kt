@@ -22,13 +22,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -82,6 +81,7 @@ import com.framely.android.ui.theme.LocalLinenColors
 import com.framely.android.ui.theme.rememberReducedMotion
 import com.framely.android.ui.motion.MotionSpeedPreset
 import com.framely.android.ui.motion.rememberEffectiveMotionSpeed
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
 
         HzPrefsStore.init(applicationContext)
         applyExcludeFromRecents(HzPrefsStore.state.value.excludeFromRecents)
-        refreshMonitor = LiveRefreshMonitor(this)
+        refreshMonitor = LiveRefreshMonitor(this, window)
 
         maybeRequestNotificationPermissionIfEnabled()
 
@@ -158,6 +158,14 @@ class MainActivity : ComponentActivity() {
                         refreshMonitor.refreshSnapshot()
                         refreshMonitor.telemetry.value.physicalHz
                     },
+                    onProbeRate = { rate ->
+                        HzOrchestrator.probeGlobalLock(applicationContext, rate)
+                        refreshMonitor.refreshSnapshot()
+                    },
+                    onEndProbe = {
+                        HzOrchestrator.endProbe(applicationContext)
+                        refreshMonitor.refreshSnapshot()
+                    },
                 )
             }
         }
@@ -165,6 +173,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 校准省电暂停状态：进程被回收后运行期暂停标记可能早于广播恢复，这里按当前系统状态对齐
+        HzOrchestrator.reconcilePowerSave(applicationContext)
         applyExcludeFromRecents(HzPrefsStore.state.value.excludeFromRecents)
     }
 
@@ -207,6 +217,8 @@ private fun FindX10HzApp(
     onSelectColorScheme: (LinenColorScheme) -> Unit,
     onSelectThemeMode: (LinenThemeMode) -> Unit,
     onReadLiveHz: () -> Float,
+    onProbeRate: (RateTier) -> Unit,
+    onEndProbe: () -> Unit,
 ) {
     val uiState by HzPrefsStore.state.collectAsState()
     val telemetry by monitor.telemetry.collectAsState()
@@ -261,16 +273,20 @@ private fun FindX10HzApp(
         rec != null && uiState.perAppRules[item.packageName] != rec
     }
 
-    // 实时帧率历史采样（每 0.5s 更新，供首页 Hero 波形图与帧稳占比使用）
-    val hzHistory = remember { mutableStateListOf<Float>() }
-    LaunchedEffect(telemetry.physicalHz) {
-        val hz = telemetry.physicalHz
-        if (hz > 0f) {
-            if (hzHistory.isEmpty()) {
-                repeat(28) { hzHistory.add(hz) }
+    // 实时刷新率历史采样（按 0.5s 周期采样，不依赖 physicalHz 变化；目标档位变化时重置窗口）
+    var hzHistory by remember { mutableStateOf(List(28) { 0f }) }
+    val historyTargetHz = if (uiState.effectiveTargetRate == RateTier.AUTO) 120 else uiState.effectiveTargetRate.hz
+    LaunchedEffect(monitor, historyTargetHz) {
+        val initial = monitor.telemetry.value.physicalHz
+        hzHistory = if (initial > 0f) List(28) { initial } else List(28) { 0f }
+        while (true) {
+            val hz = monitor.telemetry.value.physicalHz
+            if (hz > 0f) {
+                val current = hzHistory
+                val seeded = if (current.none { it > 0f }) List(28) { hz } else current
+                hzHistory = seeded.drop(1) + hz
             }
-            hzHistory.add(hz)
-            while (hzHistory.size > 28) hzHistory.removeAt(0)
+            delay(500L)
         }
     }
 
@@ -307,9 +323,10 @@ private fun FindX10HzApp(
         )
     }
 
-    DisposableEffect(monitor) {
+    // 仅在前台（RESUMED）采样遥测；FrameMetrics 监听完全被动，不会自行请求帧
+    LifecycleResumeEffect(monitor) {
         monitor.start()
-        onDispose { monitor.stop() }
+        onPauseOrDispose { monitor.stop() }
     }
 
     // 全局实时玻璃源：翻页与三页纵向滚动均作为绘制期 Snapshot 键，零重组逐帧重录
@@ -456,7 +473,7 @@ private fun FindX10HzApp(
                             serviceReady = serviceReady,
                             scrollState = settingsScroll,
                             onToggleBootRestore = { HzPrefsStore.setBootRestore(it) },
-                            onTogglePowerSaveRelease = { HzPrefsStore.setAutoReleaseOnPowerSave(it) },
+                            onTogglePowerSaveRelease = { HzOrchestrator.setPowerSaveAutoRelease(context, it) },
                             onToggleTile144 = { HzPrefsStore.setTileCycle144(it) },
                             onToggleExcludeFromRecents = onToggleExcludeFromRecents,
                             onToggleShowNotification = onToggleShowNotification,
@@ -480,6 +497,7 @@ private fun FindX10HzApp(
                 }
 
                 // 2.1 随 Pager 横滑的折叠顶栏（每页独立滚动状态）
+                val settledPage by remember { derivedStateOf { pagerState.settledPage } }
                 Box(modifier = Modifier.fillMaxSize().zIndex(4f)) {
                     Box(
                         modifier = Modifier
@@ -489,7 +507,10 @@ private fun FindX10HzApp(
                                 translationX = (0f - pagerPosition()) * pageWidthPx
                             },
                     ) {
-                        DashboardTopBar(serviceReady = serviceReady)
+                        DashboardTopBar(
+                            serviceReady = serviceReady,
+                            pulseActive = settledPage == 0,
+                        )
                     }
                     Box(
                         modifier = Modifier
@@ -503,6 +524,7 @@ private fun FindX10HzApp(
                             a11yRunning = a11yRunning,
                             onOpenAccessibility = openAccessibilitySettings,
                             onShowHelp = { showHelpDialog = true },
+                            pulseActive = settledPage == 1,
                         )
                     }
                     Box(
@@ -582,7 +604,8 @@ private fun FindX10HzApp(
                 RefreshSelfTestDialog(
                     visible = showSelfTestDialog,
                     onDismiss = { showSelfTestDialog = false },
-                    onApplyRate = onApplyGlobal,
+                    onProbeRate = onProbeRate,
+                    onEndProbe = onEndProbe,
                     onReadLiveHz = onReadLiveHz,
                 )
 

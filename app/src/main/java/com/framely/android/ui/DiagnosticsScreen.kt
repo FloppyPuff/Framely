@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,13 +37,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.framely.android.core.HzPrefsStore
 import com.framely.android.core.HzUiState
 import com.framely.android.core.RateTier
 import com.framely.android.ui.components.CadenceLineIcons
@@ -61,6 +64,7 @@ import com.framely.android.ui.theme.LinenColorScheme
 import com.framely.android.ui.theme.LinenThemeMode
 import com.framely.android.ui.theme.LocalLinenColors
 import com.framely.android.ui.theme.LocalLinenTypography
+import com.framely.android.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -445,7 +449,8 @@ fun RestoreDefaultDialog(
 fun RefreshSelfTestDialog(
     visible: Boolean,
     onDismiss: () -> Unit,
-    onApplyRate: (RateTier) -> Unit,
+    onProbeRate: (RateTier) -> Unit,
+    onEndProbe: () -> Unit,
     onReadLiveHz: () -> Float,
 ) {
     val colors = LocalLinenColors.current
@@ -456,16 +461,6 @@ fun RefreshSelfTestDialog(
     var readout by remember { mutableStateOf("-- Hz") }
     var resultText by remember { mutableStateOf("") }
     var allPass by remember { mutableStateOf(true) }
-    val transition = rememberInfiniteTransition(label = "selfTestRunner")
-    val runnerFraction by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 700, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "selfTestRunnerX",
-    )
 
     LaunchedEffect(visible) {
         if (!visible) return@LaunchedEffect
@@ -473,11 +468,10 @@ fun RefreshSelfTestDialog(
         readout = "-- Hz"
         resultText = ""
         allPass = true
-        val savedRate = HzPrefsStore.state.value.globalRate
         val parts = mutableListOf<String>()
         try {
             for (tier in listOf(RateTier.HZ_120, RateTier.HZ_144, RateTier.HZ_60)) {
-                onApplyRate(tier)
+                onProbeRate(tier)
                 delay(450L)
                 val measured = onReadLiveHz().roundToInt()
                 readout = "$measured Hz"
@@ -494,7 +488,7 @@ fun RefreshSelfTestDialog(
             if (allPass) haptics.confirm() else haptics.reject()
         } finally {
             withContext(NonCancellable) {
-                onApplyRate(savedRate)
+                onEndProbe()
             }
             testing = false
         }
@@ -507,7 +501,7 @@ fun RefreshSelfTestDialog(
         title = "屏幕刷新率实时自检",
         confirmButton = {
             HzDialogButton(
-                text = "完成检测",
+                text = if (testing) "取消检测" else "完成检测",
                 primary = true,
                 onClick = onDismiss,
                 modifier = Modifier.weight(1f),
@@ -526,34 +520,21 @@ fun RefreshSelfTestDialog(
                 color = colors.secondary,
             )
             Spacer(Modifier.height(12.dp))
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(68.dp)
-                    .clip(shape)
-                    .background(colors.paper)
-                    .border(1.dp, colors.hairline, shape),
-            ) {
-                val maxWidthPx = constraints.maxWidth.toFloat()
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 16.dp)
-                        .graphicsLayer {
-                            translationX = runnerFraction * (maxWidthPx - 32.dp.toPx() - 36.dp.toPx()).coerceAtLeast(0f)
-                        }
-                        .size(36.dp)
-                        .clip(ContinuousRoundedCornerShape(12.dp))
-                        .background(colors.warning),
-                )
-            }
+            // 仅在弹窗内容真正挂载且处于检测态时才创建无限动画，避免隐藏时每帧唤醒主线程
+            SelfTestRunnerTrack(
+                active = testing,
+                containerColor = colors.paper,
+                borderColor = colors.hairline,
+                runnerColor = colors.warning,
+                shape = shape,
+            )
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "当前测得帧率",
+                    text = "当前测得刷新率",
                     style = typography.rowSub.copy(
                         fontFamily = displayFont,
                         fontSize = 14.sp,
@@ -600,6 +581,67 @@ fun RefreshSelfTestDialog(
             }
         }
     }
+}
+
+@Composable
+private fun SelfTestRunnerTrack(
+    active: Boolean,
+    containerColor: Color,
+    borderColor: Color,
+    runnerColor: Color,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .clip(shape)
+            .background(containerColor)
+            .border(1.dp, borderColor, shape),
+    ) {
+        val maxOffsetPx = with(density) {
+            (constraints.maxWidth - 32.dp.toPx() - 36.dp.toPx()).coerceAtLeast(0f)
+        }
+        if (active) {
+            AnimatedSelfTestRunner(maxOffsetPx = maxOffsetPx, color = runnerColor)
+        } else {
+            SelfTestRunnerBlock(offsetX = 0f, color = runnerColor)
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.AnimatedSelfTestRunner(maxOffsetPx: Float, color: Color) {
+    if (rememberReducedMotion()) {
+        SelfTestRunnerBlock(offsetX = 0f, color = color)
+        return
+    }
+    val transition = rememberInfiniteTransition(label = "selfTestRunner")
+    val runnerFraction by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "selfTestRunnerX",
+    )
+    SelfTestRunnerBlock(offsetX = runnerFraction * maxOffsetPx, color = color)
+}
+
+@Composable
+private fun BoxScope.SelfTestRunnerBlock(offsetX: Float, color: Color) {
+    Box(
+        modifier = Modifier
+            .align(Alignment.CenterStart)
+            .padding(start = 16.dp)
+            .graphicsLayer { translationX = offsetX }
+            .size(36.dp)
+            .clip(ContinuousRoundedCornerShape(12.dp))
+            .background(color),
+    )
 }
 
 @Composable

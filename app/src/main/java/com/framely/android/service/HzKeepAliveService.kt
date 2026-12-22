@@ -36,27 +36,30 @@ class HzKeepAliveService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
-                    if (!HzPrefsStore.state.value.autoReleaseOnPowerSave) return
-                    val pm = getSystemService(PowerManager::class.java) ?: return
-                    if (pm.isPowerSaveMode) {
+                    val pm = getSystemService(PowerManager::class.java)
+                    val state = HzPrefsStore.state.value
+                    val pausePolicy = state.autoReleaseOnPowerSave && pm?.isPowerSaveMode == true
+                    if (pausePolicy) {
+                        // reconcile 负责置暂停态/释放 vote；pauseForPowerSave 额外释放服务自身 token
+                        HzOrchestrator.reconcilePowerSave(applicationContext)
                         HzOrchestrator.pauseForPowerSave(applicationContext, serviceToken)
                         if (HzPrefsStore.state.value.showNotification) {
                             updateNotification(RateTier.AUTO, HzPrefsStore.state.value.strategy, paused = true)
                         }
                     } else {
-                        HzOrchestrator.resumeFromPowerSave(applicationContext, serviceToken)
+                        HzOrchestrator.reconcilePowerSave(applicationContext)
                         val st = HzPrefsStore.state.value
                         if (st.showNotification) {
-                            updateNotification(st.effectiveTargetRate, st.strategy, paused = false)
+                            if (st.effectiveTargetRate == RateTier.AUTO) {
+                                getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+                            } else {
+                                updateNotification(st.effectiveTargetRate, st.strategy, paused = false)
+                            }
                         }
                     }
                 }
 
                 Intent.ACTION_USER_PRESENT -> {
-                    val pm = getSystemService(PowerManager::class.java)
-                    if (pm?.isPowerSaveMode == true && HzPrefsStore.state.value.autoReleaseOnPowerSave) {
-                        return
-                    }
                     HzOrchestrator.reassertFromService(applicationContext, serviceToken)
                 }
             }
@@ -235,7 +238,8 @@ class HzKeepAliveService : Service() {
             val rate = state.effectiveTargetRate
             if (rate != RateTier.AUTO && state.strategy.requiresTokenService) {
                 startOrUpdate(context, rate, state.strategy)
-            } else if (!state.showNotification) {
+            } else {
+                // 不需要保活（自动 / 温和策略）时始终清理残留通知，与 showNotification 取值无关
                 context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
             }
         }

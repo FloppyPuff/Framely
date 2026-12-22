@@ -108,13 +108,21 @@ fun HzPageHeader(
     }
 }
 
-/** 原型小圆点脉冲指示（用于设备连接 / 无障碍监听状态）。 */
+/**
+ * 原型小圆点脉冲指示（用于设备连接 / 无障碍监听状态）。
+ * [pulsing] 为 false 时完全退出无限动画，避免离屏顶栏持续请求帧。
+ */
 @Composable
 fun HzPulseDot(
     color: Color,
     modifier: Modifier = Modifier,
     size: Dp = 6.5.dp,
+    pulsing: Boolean = true,
 ) {
+    if (!pulsing) {
+        Box(modifier = modifier.size(size).background(color, CircleShape))
+        return
+    }
     val reducedMotion = rememberReducedMotion()
     if (reducedMotion) {
         Box(modifier = modifier.size(size).background(color, CircleShape))
@@ -208,6 +216,7 @@ fun HzPill(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     pulseDot: Boolean = false,
+    pulseActive: Boolean = true,
     borderColor: Color? = null,
     fontSize: Float = 12f,
 ) {
@@ -230,7 +239,7 @@ fun HzPill(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (pulseDot) {
-            HzPulseDot(color = contentColor)
+            HzPulseDot(color = contentColor, pulsing = pulseActive)
             Spacer(Modifier.width(5.dp))
         }
         Text(

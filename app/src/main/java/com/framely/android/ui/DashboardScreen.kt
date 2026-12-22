@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.framely.android.core.DisplayTelemetry
-import com.framely.android.core.HzOrchestrator
 import com.framely.android.core.HzPrefsStore
 import com.framely.android.core.HzUiState
 import com.framely.android.core.LockStrategy
@@ -76,7 +75,7 @@ private fun strategyDescription(strategy: LockStrategy): String = when (strategy
 private enum class HeroBadgeStyle { STABLE, DROP, PAUSED }
 
 @Composable
-fun DashboardTopBar(serviceReady: Boolean) {
+fun DashboardTopBar(serviceReady: Boolean, pulseActive: Boolean = true) {
     HzPageHeader(title = "帧律") {
         HzPill(
             text = if (serviceReady) "Find X10 · 已连接" else "Find X10 · 未连接",
@@ -91,6 +90,7 @@ fun DashboardTopBar(serviceReady: Boolean) {
                 LocalLinenColors.current.secondary
             },
             pulseDot = true,
+            pulseActive = pulseActive,
         )
     }
 }
@@ -117,7 +117,7 @@ fun DashboardScreen(
     val topContentPadding = rememberHzTopContentPadding()
 
     val activeRate = uiState.effectiveTargetRate
-    val paused = HzOrchestrator.pausedByPowerSave
+    val paused = uiState.pausedByPowerSave
     val isAuto = activeRate == RateTier.AUTO
     val isDrop = !paused && !isAuto && telemetry.physicalHz > 0f &&
         telemetry.physicalHz < activeRate.hz - 8f
@@ -278,7 +278,11 @@ fun DashboardScreen(
                         modifier = Modifier.padding(bottom = 2.dp),
                     ) {
                         Text(
-                            text = "实时画面 ${telemetry.renderFps} FPS",
+                            text = if (telemetry.renderFps > 0) {
+                                "实时画面 ${telemetry.renderFps} FPS"
+                            } else {
+                                "实时画面 -- FPS"
+                            },
                             style = typography.rowSub.copy(
                                 fontFamily = displayFont,
                                 fontSize = 14.sp,
